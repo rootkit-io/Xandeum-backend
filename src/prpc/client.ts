@@ -1,20 +1,21 @@
 import { config } from '../config/index.js';
 
 // Known seed nodes for initial discovery (pNodes with open pRPC ports)
+// Updated with fresh public pNodes (2024)
+// Note: These use the pRPC port (6000), not the gossip port (9001)
 export const SEED_NODES = [
-  '173.212.203.145',
-  '173.212.220.65',
-  '161.97.97.41',
-  '192.190.136.36',
-  '192.190.136.37',
-  '192.190.136.38',
+  '173.212.207.32',
+  '152.53.236.91',
+  '62.171.138.27',
+  '89.123.115.81',
+  '45.151.122.77',
+  '161.97.185.116',
   '192.190.136.28',
-  '192.190.136.29',
-  '207.244.255.1',
+  '173.249.3.118',
 ] as const;
 
 // Default pRPC port for pNodes v0.7.0+
-export const DEFAULT_PRPC_PORT = 6000;
+export const DEFAULT_PRPC_PORT = config.prpcPort;
 
 // Types for pRPC responses
 export interface PodWithStats {
@@ -73,7 +74,8 @@ export class PRPCClient {
     return `http://${this.host}:${this.port}/rpc`;
   }
 
-  private async call<T>(method: string, params?: unknown[], timeoutMs: number = 10000): Promise<T> {
+  private async call<T>(method: string, params?: unknown[], timeoutMs?: number): Promise<T> {
+    const timeout = timeoutMs ?? config.prpcTimeout;
     const request: JsonRpcRequest = {
       jsonrpc: '2.0',
       id: ++this.requestId,
@@ -81,10 +83,12 @@ export class PRPCClient {
       params,
     };
 
+    // eslint-disable-next-line no-undef
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), timeoutMs);
+    const timeoutId = setTimeout(() => controller.abort(), timeout);
 
     try {
+      // eslint-disable-next-line no-undef
       const response = await fetch(this.endpoint, {
         method: 'POST',
         headers: {
@@ -109,8 +113,19 @@ export class PRPCClient {
       }
 
       return json.result;
+    } catch (error) {
+      // Provide more detailed error information
+      if (error instanceof Error) {
+        if (error.name === 'AbortError' || error.message.includes('aborted')) {
+          throw new Error(`pRPC timeout after ${timeout}ms connecting to ${this.endpoint}`);
+        }
+        if (error.message.includes('ECONNREFUSED') || error.message.includes('fetch failed')) {
+          throw new Error(`pRPC connection refused: ${this.host}:${this.port} - Node may be offline or firewall blocking`);
+        }
+      }
+      throw error;
     } finally {
-      clearTimeout(timeout);
+      clearTimeout(timeoutId);
     }
   }
 
@@ -133,6 +148,22 @@ export class PRPCClient {
    */
   async getVersion(): Promise<PNodeVersion> {
     return this.call<PNodeVersion>('get-version');
+  }
+
+  /**
+   * Get a single pod's stats (less data, more efficient for polling individual nodes)
+   * Uses get-pod-with-stats method - returns less info than get-pods-with-stats
+   */
+  async getPodWithStats(): Promise<PodWithStats> {
+    return this.call<PodWithStats>('get-pod-with-stats');
+  }
+
+  /**
+   * Get detailed stats (most comprehensive, only works on public nodes)
+   * Uses get-stats method - returns the most stats but requires public node
+   */
+  async getStats(): Promise<Record<string, unknown>> {
+    return this.call<Record<string, unknown>>('get-stats');
   }
 
   /**
@@ -200,6 +231,7 @@ export async function queryPNode(ipAddress: string, port: number = DEFAULT_PRPC_
 
 /**
  * Query a single pNode for its own stats (find itself in the pods list)
+ * Includes retry logic with exponential backoff
  */
 export async function queryPNodeStats(ipAddress: string, port: number = DEFAULT_PRPC_PORT): Promise<{
   success: boolean;
@@ -208,27 +240,52 @@ export async function queryPNodeStats(ipAddress: string, port: number = DEFAULT_
   error?: string;
 }> {
   const client = new PRPCClient(ipAddress, port);
+  const maxRetries = config.prpcRetries;
+  const baseDelay = config.prpcRetryDelay;
 
-  try {
-    const pods = await client.getPodsWithStats();
-    
-    // Try to find this node in the list by matching the IP
-    const selfStats = pods.find((pod) => {
-      const parsed = parseAddress(pod.address);
-      return parsed?.ip === ipAddress;
-    });
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    try {
+      // Use singular method for efficiency (less data, faster)
+      const podStats = await client.getPodWithStats();
+      
+      // Parse address to verify it matches
+      const parsed = parseAddress(podStats.address);
+      const matches = parsed?.ip === ipAddress;
 
-    return {
-      success: true,
-      stats: selfStats,
-      allPods: pods,
-    };
-  } catch (error) {
-    return {
-      success: false,
-      error: error instanceof Error ? error.message : 'Unknown error',
-    };
+      return {
+        success: true,
+        stats: matches ? podStats : undefined,
+        allPods: undefined, // Not available with singular method
+      };
+    } catch (error) {
+      const isLastAttempt = attempt === maxRetries;
+      const errorMessage = error instanceof Error ? error.message : 'Unknown error';
+      
+      // Don't retry on certain errors (authentication, not found, etc.)
+      const isNonRetryableError = 
+        errorMessage.includes('401') ||
+        errorMessage.includes('403') ||
+        errorMessage.includes('404') ||
+        errorMessage.includes('authentication');
+
+      if (isLastAttempt || isNonRetryableError) {
+        return {
+          success: false,
+          error: errorMessage,
+        };
+      }
+
+      // Exponential backoff: wait before retrying
+      const delay = baseDelay * Math.pow(2, attempt);
+      await new Promise((resolve) => setTimeout(resolve, delay));
+    }
   }
+
+  // Should never reach here, but TypeScript needs it
+  return {
+    success: false,
+    error: 'Max retries exceeded',
+  };
 }
 
 /**

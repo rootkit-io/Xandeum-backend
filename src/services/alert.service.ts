@@ -6,7 +6,6 @@ import {
   pnodes,
   pnodeStats,
   type Alert,
-  type NewAlert,
   type AlertNotification,
 } from '../db/index.js';
 

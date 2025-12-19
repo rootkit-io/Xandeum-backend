@@ -72,6 +72,7 @@ export const websocketHandler: FastifyPluginAsync = async (app) => {
     });
 
     // Handle incoming messages
+    // eslint-disable-next-line no-undef
     socket.on('message', (data: Buffer | ArrayBuffer | Buffer[]) => {
       try {
         const message = JSON.parse(data.toString()) as WSClientMessage;

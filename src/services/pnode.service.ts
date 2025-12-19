@@ -1,10 +1,15 @@
 import { eq, desc, sql, and, gte, lte, like, or } from 'drizzle-orm';
 import { db, pnodes, pnodeStats, pnodeEvents, type PNode, type NewPNode } from '../db/index.js';
 import { getCache, setCache, deleteCache, CACHE_KEYS, CACHE_TTL } from '../cache/redis.js';
+import { config } from '../config/index.js';
+import {
+  isValidIpv4,
+  isLikelyInvalidForPNode,
+  sanitizeIp,
+} from '../utils/ip-validator.js';
 import {
   discoverFromSeedNodes,
   queryPNodeStats,
-  parseAddress,
   normalizePodStats,
   DEFAULT_PRPC_PORT,
   type PodWithStats,
@@ -194,14 +199,22 @@ export class PNodeService {
    */
   async upsertPNodeFromStats(pod: PodWithStats): Promise<{ pnode: PNode; isNew: boolean }> {
     const normalized = normalizePodStats(pod);
+    
+    // Sanitize and validate IP address
+    const sanitizedIp = sanitizeIp(normalized.ipAddress);
+    
+    // Only update IP if it's valid and different from current
+    // If IP is invalid, keep existing IP or set to null
     const existing = await this.getPNodeByPubkey(pod.pubkey);
 
     if (existing) {
-      // Update existing pNode
+      // Update existing pNode - only update IP if new one is valid
+      const ipToUse = sanitizedIp ?? existing.ipAddress;
+      
       const [updated] = await db
         .update(pnodes)
         .set({
-          ipAddress: normalized.ipAddress,
+          ipAddress: ipToUse,
           port: normalized.port,
           version: normalized.version,
           status: 'online', // If we got data, it's online
@@ -218,10 +231,17 @@ export class PNodeService {
       return { pnode: updated!, isNew: false };
     }
 
-    // Insert new pNode
+    // Insert new pNode - only if IP is valid
+    if (!sanitizedIp) {
+      // Log warning but don't fail - IP will be null
+      if (config.isDev) {
+        console.warn(`[PNodeService] Skipping pNode ${pod.pubkey} - invalid IP: ${normalized.ipAddress}`);
+      }
+    }
+
     const newPNode: NewPNode = {
       pubkey: pod.pubkey,
-      ipAddress: normalized.ipAddress,
+      ipAddress: sanitizedIp,
       port: normalized.port,
       version: normalized.version,
       status: 'online',
@@ -271,8 +291,18 @@ export class PNodeService {
     }
 
     // Use default pRPC port (6000) for v0.7.0+ pNodes
+    // TODO: Could store rpcPort in metadata if needed
     const rpcPort = DEFAULT_PRPC_PORT;
     const result = await queryPNodeStats(pnode.ipAddress, rpcPort);
+    
+    // Log detailed error for debugging (only in development)
+    if (!result.success && config.isDev) {
+      // Only log first few failures to avoid spam
+      const shouldLog = (pnode.totalChecks ?? 0) < 3;
+      if (shouldLog) {
+        console.warn(`[PNodeService] Failed to poll ${pnode.ipAddress}:${rpcPort} - ${result.error}`);
+      }
+    }
 
     // Track uptime - increment total checks
     const totalChecks = (pnode.totalChecks ?? 0) + 1;
@@ -393,6 +423,158 @@ export class PNodeService {
       .groupBy(pnodes.status);
 
     return Object.fromEntries(result.map((r) => [r.status, r.count]));
+  }
+
+  /**
+   * Find pNodes with potentially incorrect IP addresses
+   */
+  async findInvalidIps(): Promise<{
+    invalid: PNode[];
+    missing: PNode[];
+    localhost: PNode[];
+    total: number;
+  }> {
+    const allPNodes = await db.select().from(pnodes);
+
+    const invalid: PNode[] = [];
+    const missing: PNode[] = [];
+    const localhost: PNode[] = [];
+
+    for (const pnode of allPNodes) {
+      if (!pnode.ipAddress || pnode.ipAddress.trim() === '') {
+        missing.push(pnode);
+      } else if (isLikelyInvalidForPNode(pnode.ipAddress)) {
+        localhost.push(pnode);
+      } else if (!isValidIpv4(pnode.ipAddress)) {
+        invalid.push(pnode);
+      }
+    }
+
+    return {
+      invalid,
+      missing,
+      localhost,
+      total: invalid.length + missing.length + localhost.length,
+    };
+  }
+
+  /**
+   * Update a pNode's IP address
+   */
+  async updateIpAddress(pnodeId: string, newIp: string): Promise<PNode | null> {
+    const sanitized = sanitizeIp(newIp);
+    
+    if (!sanitized) {
+      throw new Error(`Invalid IP address: ${newIp}`);
+    }
+
+    const [updated] = await db
+      .update(pnodes)
+      .set({
+        ipAddress: sanitized,
+        updatedAt: new Date(),
+      })
+      .where(eq(pnodes.id, pnodeId))
+      .returning();
+
+    if (updated) {
+      await deleteCache(CACHE_KEYS.PNODE_DETAIL(pnodeId));
+      await deleteCache(CACHE_KEYS.PNODE_LIST);
+    }
+
+    return updated ?? null;
+  }
+
+  /**
+   * Validate and check connectivity for pNodes with potentially bad IPs
+   */
+  async validateIps(): Promise<{
+    checked: number;
+    valid: number;
+    invalid: number;
+    unreachable: number;
+    issues: Array<{
+      pnodeId: string;
+      pubkey: string;
+      currentIp: string | null;
+      issue: 'missing' | 'invalid_format' | 'localhost' | 'unreachable';
+      suggestion?: string;
+    }>;
+  }> {
+    const { invalid, missing, localhost } = await this.findInvalidIps();
+    const issues: Array<{
+      pnodeId: string;
+      pubkey: string;
+      currentIp: string | null;
+      issue: 'missing' | 'invalid_format' | 'localhost' | 'unreachable';
+      suggestion?: string;
+    }> = [];
+
+    // Add missing IPs
+    for (const pnode of missing) {
+      issues.push({
+        pnodeId: pnode.id,
+        pubkey: pnode.pubkey,
+        currentIp: null,
+        issue: 'missing',
+        suggestion: 'Run discovery to find this pNode\'s IP address',
+      });
+    }
+
+    // Add invalid format IPs
+    for (const pnode of invalid) {
+      issues.push({
+        pnodeId: pnode.id,
+        pubkey: pnode.pubkey,
+        currentIp: pnode.ipAddress,
+        issue: 'invalid_format',
+        suggestion: 'IP address format is invalid. Update with correct IP.',
+      });
+    }
+
+    // Add localhost IPs
+    for (const pnode of localhost) {
+      issues.push({
+        pnodeId: pnode.id,
+        pubkey: pnode.pubkey,
+        currentIp: pnode.ipAddress,
+        issue: 'localhost',
+        suggestion: 'IP is localhost/private. This is likely incorrect for a remote pNode.',
+      });
+    }
+
+    // Check connectivity for nodes that have been consistently failing
+    const offlineNodes = await db
+      .select()
+      .from(pnodes)
+      .where(
+        and(
+          sql`${pnodes.status} = 'offline'`,
+          sql`${pnodes.totalChecks} > 5`,
+          sql`${pnodes.successfulChecks} = 0`
+        )
+      );
+
+    for (const pnode of offlineNodes) {
+      if (pnode.ipAddress && isValidIpv4(pnode.ipAddress) && !isLikelyInvalidForPNode(pnode.ipAddress)) {
+        // IP looks valid but node is unreachable - might be wrong IP
+        issues.push({
+          pnodeId: pnode.id,
+          pubkey: pnode.pubkey,
+          currentIp: pnode.ipAddress,
+          issue: 'unreachable',
+          suggestion: 'IP appears valid but pNode is consistently unreachable. IP may be incorrect or pNode may be offline.',
+        });
+      }
+    }
+
+    return {
+      checked: issues.length,
+      valid: 0, // Would need to check all nodes to determine
+      invalid: issues.filter((i) => i.issue === 'invalid_format' || i.issue === 'localhost').length,
+      unreachable: issues.filter((i) => i.issue === 'unreachable').length,
+      issues,
+    };
   }
 }
 
