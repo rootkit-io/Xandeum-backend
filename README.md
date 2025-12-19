@@ -32,9 +32,36 @@ A high-performance TypeScript backend for monitoring and analyzing Xandeum pNode
 ## Prerequisites
 
 - Node.js 20 or higher
-- PostgreSQL 16+
-- Redis 7+
+- PostgreSQL 16+ (required)
+- Redis 7+ (optional - application will work without it, but caching will be disabled)
 - pnpm, npm, or yarn
+- Xandeum pNode running (for testing/development with local pNode)
+
+## pNode Setup (Without License)
+
+If you're running a pNode without a pNode license for testing purposes, there's an additional setup step required since the register button won't work in the Xandminer interface:
+
+**Run as root user:**
+
+```bash
+# Create a 10GB file (adjust size as needed)
+sudo fallocate -l 10g /xandeum-pages
+
+# Create symlink to where the pod software expects it
+sudo ln -s /xandeum-pages /run/xandeum-pod
+```
+
+This creates a 10GB file and symlinks it to where the pod software is looking for it, allowing the pod to start. Adjust the size (`10g`) to what you want to allocate.
+
+**Check if the service starts:**
+
+```bash
+sudo systemctl status pod.service
+```
+
+**Note:** This allows the pNode to start and use pRPC, but does **not** allow you to be part of the incentivized DevNet payouts. This is useful for local testing and development.
+
+---
 
 ## Installation
 
@@ -55,10 +82,10 @@ PORT=3000
 HOST=0.0.0.0
 NODE_ENV=development
 
-# PostgreSQL Database
+# PostgreSQL Database (required)
 DATABASE_URL=postgresql://postgres:password@localhost:5432/xandeum_analytics
 
-# Redis Cache
+# Redis Cache (optional - app works without it)
 REDIS_URL=redis://localhost:6379
 
 # Xandeum pRPC Configuration
@@ -66,6 +93,11 @@ PRPC_ENDPOINT=https://prpc.xandeum.com
 
 # Pod Credits API
 POD_CREDITS_ENDPOINT=https://podcredits.xandeum.network/api/pods-credits
+
+# Seed Nodes (comma-separated IPs for pNode discovery)
+# Default: Fresh public pNodes (updated 2024)
+# Note: These are IP addresses only - pRPC port (6000) is used automatically
+SEED_NODES=173.212.207.32,152.53.236.91,62.171.138.27,89.123.115.81,45.151.122.77,161.97.185.116,192.190.136.28,89.123.115.79,154.38.171.140,154.38.170.117,152.53.155.15,45.151.122.60,173.249.3.118,216.234.134.5,161.97.97.41,62.171.135.107,173.212.220.65,192.190.136.38,207.244.255.1
 
 # Data Collection Intervals (in seconds)
 STATS_POLL_INTERVAL=30
@@ -76,15 +108,25 @@ CLEANUP_HOUR=3
 ALERT_CHECK_INTERVAL=60
 ```
 
-3. **Create the database**:
+3. **Setup the database**:
+
+The easiest way is to use the automated setup script:
 
 ```bash
-createdb xandeum_analytics
+npm run setup:db
 ```
 
-4. **Run database migrations**:
+This script will:
+- Create the `xandeum_analytics` database if it doesn't exist
+- Run database migrations to set up all tables
+
+**Alternative manual setup**:
 
 ```bash
+# Create database manually
+createdb xandeum_analytics
+
+# Run migrations
 npm run db:push
 ```
 
@@ -112,6 +154,40 @@ GET /health
 ```
 
 Returns server health status including database and Redis connection state.
+
+### pRPC Port Connectivity Check
+
+Check pRPC port (6000) connectivity for pNodes, similar to the bash script's port testing:
+
+```http
+GET /health/prpc?limit=10&sample=true
+```
+
+Query Parameters:
+- `limit` (optional, default: 10): Number of pNodes to check
+- `sample` (optional, default: false): If `true`, samples random pNodes from database; if `false`, checks seed nodes
+
+Returns:
+- Total checked, reachable, and unreachable counts
+- Success rate percentage
+- Detailed results for each checked node (latency, error messages)
+
+**Check a specific pNode:**
+```http
+GET /health/prpc/:ip?port=6000
+```
+
+Example:
+```bash
+# Check seed nodes
+curl http://localhost:3000/health/prpc?limit=5
+
+# Sample random pNodes from database
+curl http://localhost:3000/health/prpc?limit=10&sample=true
+
+# Check a specific IP
+curl http://localhost:3000/health/prpc/173.212.203.145?port=6000
+```
 
 ---
 
@@ -159,6 +235,41 @@ POST /api/pnodes/discover
 ```http
 POST /api/pnodes/:id/poll
 ```
+
+#### Find Invalid IP Addresses
+
+```http
+GET /api/pnodes/diagnostics/invalid-ips
+```
+
+Returns pNodes with:
+- Missing IP addresses
+- Invalid IP format
+- Localhost/private IPs (likely incorrect for remote pNodes)
+
+#### Validate All IP Addresses
+
+```http
+GET /api/pnodes/diagnostics/validate-ips
+```
+
+Comprehensive validation that checks:
+- IP format validity
+- Connectivity issues
+- Provides suggestions for fixing
+
+#### Update pNode IP Address
+
+```http
+PATCH /api/pnodes/:id/ip
+Content-Type: application/json
+
+{
+  "ip": "173.212.203.145"
+}
+```
+
+Updates a pNode's IP address with validation.
 
 ---
 
@@ -504,6 +615,190 @@ npx tsc --noEmit
 | `DISCOVERY_INTERVAL` | 300 | Node discovery interval (seconds) |
 | `CLEANUP_HOUR` | 3 | Hour for daily cleanup (0-23) |
 | `ALERT_CHECK_INTERVAL` | 60 | Alert check interval (seconds) |
+| `PRPC_TIMEOUT` | 10000 | pRPC request timeout (milliseconds) |
+| `PRPC_RETRIES` | 2 | Number of retries for failed pRPC requests |
+| `PRPC_RETRY_DELAY` | 1000 | Delay between retries (milliseconds) |
+
+---
+
+## Troubleshooting
+
+### Port Already in Use (EADDRINUSE)
+
+If you see an error like `listen EADDRINUSE: address already in use 0.0.0.0:3000`:
+
+**Option 1: Kill the process using the port**
+```bash
+# Find the process
+lsof -ti:3000
+
+# Kill it
+kill -9 $(lsof -ti:3000)
+```
+
+**Option 2: Use a different port**
+```bash
+PORT=3001 npm run dev
+```
+
+Or update your `.env` file:
+```env
+PORT=3001
+```
+
+### Database Does Not Exist
+
+If you see `database "xandeum_analytics" does not exist`:
+
+**Quick fix:**
+```bash
+npm run setup:db
+```
+
+**Manual fix:**
+```bash
+# Create the database
+createdb xandeum_analytics
+
+# Run migrations
+npm run db:push
+```
+
+### Cannot Connect to PostgreSQL
+
+If you see connection errors:
+
+1. **Check if PostgreSQL is running:**
+   ```bash
+   # macOS (Homebrew)
+   brew services list
+   
+   # Linux (systemd)
+   sudo systemctl status postgresql
+   ```
+
+2. **Verify your DATABASE_URL:**
+   - Format: `postgresql://username:password@host:port/database`
+   - Default: `postgresql://postgres:password@localhost:5432/xandeum_analytics`
+   - Make sure credentials are correct
+
+3. **Test connection:**
+   ```bash
+   psql $DATABASE_URL -c "SELECT 1"
+   ```
+
+### Redis Connection Errors
+
+Redis is **optional** - the application will work without it, but caching will be disabled.
+
+If you see Redis errors:
+- **Option 1:** Start Redis:
+  ```bash
+  # macOS (Homebrew)
+  brew services start redis
+  
+  # Linux (systemd)
+  sudo systemctl start redis
+  ```
+
+- **Option 2:** Ignore the errors - the app will continue without caching
+
+The application automatically retries Redis connections and gracefully degrades when Redis is unavailable.
+
+### Database Migration Errors
+
+If migrations fail:
+
+1. **Check database connection:**
+   ```bash
+   psql $DATABASE_URL -c "SELECT version()"
+   ```
+
+2. **Reset and re-run migrations:**
+   ```bash
+   # WARNING: This will drop all tables!
+   npm run db:push -- --force
+   ```
+
+3. **Generate new migrations:**
+   ```bash
+   npm run db:generate
+   npm run db:migrate
+   ```
+
+### pRPC Connectivity Issues
+
+If you see `0 success, 211 failed` in stats poll:
+
+**Possible causes:**
+1. **pNodes are offline** - The nodes in your database may be offline
+2. **Network/firewall blocking** - Your server may not be able to reach the pNodes
+3. **Wrong IP addresses** - The IPs in the database may be incorrect or outdated
+4. **Wrong pRPC port** - Some nodes may use a different port than 6000
+
+**Solutions:**
+
+1. **Check if pNodes are actually online:**
+   ```bash
+   # Test a specific pNode
+   curl http://<pnode-ip>:6000/rpc -X POST -H "Content-Type: application/json" -d '{"jsonrpc":"2.0","id":1,"method":"get-version"}'
+   ```
+
+2. **Increase timeout for slow networks:**
+   ```env
+   PRPC_TIMEOUT=20000  # 20 seconds instead of 10
+   ```
+
+3. **Adjust retry settings:**
+   ```env
+   PRPC_RETRIES=3           # Try 3 times instead of 2
+   PRPC_RETRY_DELAY=2000    # Wait 2 seconds between retries
+   ```
+
+4. **Trigger discovery to refresh node list:**
+   ```bash
+   curl -X POST http://localhost:3000/api/pnodes/discover
+   ```
+
+5. **Check specific pNode status:**
+   ```bash
+   curl http://localhost:3000/api/pnodes?status=online
+   ```
+
+The application now includes:
+- Automatic retry logic with exponential backoff
+- Better error messages to diagnose issues
+- Configurable timeouts and retry counts
+- Success rate warnings when connectivity is poor
+
+### Common Issues
+
+**Issue:** `Error: Cannot find module`
+- **Solution:** Run `npm install` to install dependencies
+
+**Issue:** TypeScript compilation errors
+- **Solution:** Run `npm run build` to check for type errors
+
+**Issue:** Rate limiting too aggressive
+- **Solution:** Adjust rate limit settings in `src/index.ts` or use `allowList` for your IP
+
+**Issue:** All stats polls failing (0% success rate)
+- **Solution:** See "pRPC Connectivity Issues" section above
+
+**Issue:** Incorrect IP addresses in database
+- **Solution:** Use the diagnostic endpoints to find and fix invalid IPs:
+  ```bash
+  # Find all pNodes with invalid IPs
+  curl http://localhost:3000/api/pnodes/diagnostics/invalid-ips
+  
+  # Validate all IPs and get detailed report
+  curl http://localhost:3000/api/pnodes/diagnostics/validate-ips
+  
+  # Update a specific pNode's IP address
+  curl -X PATCH http://localhost:3000/api/pnodes/:id/ip \
+    -H "Content-Type: application/json" \
+    -d '{"ip": "173.212.203.145"}'
+  ```
 
 ---
 

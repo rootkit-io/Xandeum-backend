@@ -46,9 +46,31 @@ async function pollActiveNodes() {
     }
 
     const duration = Date.now() - startTime;
+    const totalPolled = successCount + failCount;
+    const successRate = totalPolled > 0 ? ((successCount / totalPolled) * 100).toFixed(1) : '0';
+    
     console.log(
-      `[Collector] Stats poll complete: ${successCount} success, ${failCount} failed, took ${duration}ms`
+      `[Collector] Stats poll complete: ${successCount} success, ${failCount} failed (${successRate}% success rate), took ${duration}ms`
     );
+    
+    // Warn if success rate is very low
+    if (totalPolled > 10 && parseFloat(successRate) < 10) {
+      console.warn(
+        `[Collector] ⚠️  Very low success rate (${successRate}%). This may indicate:`
+      );
+      console.warn(
+        `   - Network connectivity issues`
+      );
+      console.warn(
+        `   - pNodes are offline or behind firewalls`
+      );
+      console.warn(
+        `   - Incorrect IP addresses in database`
+      );
+      console.warn(
+        `   - pRPC port (${config.prpcPort}) may be incorrect for some nodes`
+      );
+    }
 
     // Invalidate cache
     await deleteCache(CACHE_KEYS.PNODE_LIST);

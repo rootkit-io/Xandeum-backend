@@ -27,6 +27,7 @@ export class PodCreditsClient {
    * Fetch all pod credits from the API
    */
   async getPodCredits(): Promise<PodCreditsResponse> {
+    // eslint-disable-next-line no-undef
     const response = await fetch(this.endpoint, {
       method: 'GET',
       headers: {
