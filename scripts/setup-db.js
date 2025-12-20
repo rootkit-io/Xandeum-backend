@@ -5,7 +5,7 @@
  * 
  * This script:
  * 1. Connects to PostgreSQL (using default 'postgres' database)
- * 2. Creates the target database if it doesn't exist
+ * 2. Creates the target database if it doesn't exist (skipped for Supabase/hosted databases)
  * 3. Runs database migrations using drizzle-kit push
  */
 
@@ -18,6 +18,15 @@ import { dirname, join } from 'path';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 const projectRoot = join(__dirname, '..');
+
+// Check if this is a hosted database (Supabase, Neon, etc.) that doesn't need database creation
+function isHostedDatabase(url) {
+  return url.includes('supabase.com') || 
+         url.includes('neon.tech') || 
+         url.includes('railway.app') ||
+         url.includes('render.com') ||
+         url.includes('elephantsql.com');
+}
 
 // Parse database URL to extract database name and create admin connection
 function parseDatabaseUrl(url) {
@@ -48,7 +57,15 @@ async function setupDatabase() {
   
   console.log('🔧 Setting up database...\n');
 
+  const isHosted = isHostedDatabase(databaseUrl);
+  
+  if (isHosted) {
+    console.log('🌐 Detected hosted database (Supabase/Neon/etc.)');
+    console.log('   Skipping database creation (database is pre-created)\n');
+  }
+
   try {
+    if (!isHosted) {
     const { baseUrl, databaseName } = parseDatabaseUrl(databaseUrl);
     
     console.log(`📊 Target database: ${databaseName}`);
@@ -76,12 +93,15 @@ async function setupDatabase() {
     }
 
     await adminClient.end();
+    }
+    
     console.log('\n📦 Running database migrations...\n');
 
     // Run drizzle-kit push to apply schema
     try {
       process.chdir(projectRoot);
-      execSync('npm run db:push', { 
+      // Pipe 'y' to auto-confirm the migration
+      execSync('echo "y" | npx drizzle-kit push', { 
         stdio: 'inherit',
         env: { ...process.env, DATABASE_URL: databaseUrl }
       });
@@ -110,28 +130,45 @@ async function setupDatabase() {
     
     if (errorMessage.includes('ECONNREFUSED') || errorCode === 'ECONNREFUSED') {
       console.error('   Cannot connect to PostgreSQL. Please ensure:');
+      if (isHostedDatabase(databaseUrl)) {
+        console.error('   1. Your hosted database service is running');
+        console.error('   2. Connection string is correct in DATABASE_URL');
+        console.error('   3. Network/firewall allows connections');
+      } else {
       console.error('   1. PostgreSQL is installed and running');
       console.error('   2. Connection string is correct in DATABASE_URL');
-      console.error(`   3. Current DATABASE_URL: ${databaseUrl.replace(/:[^:@]+@/, ':****@')}`);
       console.error('\n   To start PostgreSQL:');
       console.error('     # macOS (Homebrew)');
       console.error('     brew services start postgresql');
       console.error('     # Linux (systemd)');
       console.error('     sudo systemctl start postgresql');
+      }
+      console.error(`   3. Current DATABASE_URL: ${databaseUrl.replace(/:[^:@]+@/, ':****@')}`);
     } else if (errorMessage.includes('password authentication') || errorCode === '28P01') {
       console.error('   Authentication failed. Please check your DATABASE_URL credentials.');
       console.error(`   Current DATABASE_URL: ${databaseUrl.replace(/:[^:@]+@/, ':****@')}`);
+      if (isHostedDatabase(databaseUrl)) {
+        console.error('\n   For hosted databases:');
+        console.error('   - Verify your password in the database dashboard');
+        console.error('   - Check if your IP is whitelisted (if required)');
+      }
     } else if (errorMessage.includes('does not exist') || errorCode === '3D000') {
+      if (isHostedDatabase(databaseUrl)) {
+        console.error('   Database connection issue with hosted database.');
+        console.error('   Verify your connection string from your database provider dashboard.');
+      } else {
       console.error('   Database does not exist. This should be handled by the script.');
+      }
     } else {
       console.error('   Error:', errorMessage || 'Unknown error');
       if (errorCode) console.error(`   Error code: ${errorCode}`);
     }
     
-    console.error('\n   Example DATABASE_URL format:');
-    console.error('     postgresql://username:password@localhost:5432/xandeum_analytics');
+    console.error('\n   Example DATABASE_URL formats:');
+    console.error('     Local: postgresql://username:password@localhost:5432/xandeum_analytics');
+    console.error('     Supabase: postgresql://postgres.[ref]:[password]@aws-0-[region].pooler.supabase.com:5432/postgres');
     console.error('\n   Make sure you have a .env file with DATABASE_URL set, or export it:');
-    console.error('     export DATABASE_URL="postgresql://postgres:password@localhost:5432/xandeum_analytics"\n');
+    console.error('     export DATABASE_URL="postgresql://..."\n');
     process.exit(1);
   }
 }
