@@ -32,7 +32,9 @@ A high-performance TypeScript backend for monitoring and analyzing Xandeum pNode
 ## Prerequisites
 
 - Node.js 20 or higher
-- PostgreSQL 16+ (required)
+- PostgreSQL 16+ (required) - Can be:
+  - Local PostgreSQL installation, OR
+  - Hosted database service (Supabase recommended - free tier available)
 - Redis 7+ (optional - application will work without it, but caching will be disabled)
 - pnpm, npm, or yarn
 - Xandeum pNode running (for testing/development with local pNode)
@@ -63,6 +65,80 @@ sudo systemctl status pod.service
 
 ---
 
+## Database Setup
+
+You can use either a local PostgreSQL database or a hosted database service like Supabase.
+
+### Option 1: Supabase (Recommended for Quick Setup)
+
+Supabase provides a free PostgreSQL database with 500MB storage and 2GB bandwidth/month.
+
+1. **Create a Supabase account and project**:
+   - Go to https://supabase.com and sign up
+   - Click "New Project"
+   - Choose a project name and database password
+   - Select a region close to your users
+   - Wait for the project to be provisioned (~2 minutes)
+
+2. **Get your connection string**:
+   - Go to Project Settings → Database
+   - Scroll to "Connection string" section
+   - **Important**: If you're on an IPv4 network, use the **"Session Pooler"** connection string (not "URI")
+   - Copy the Session Pooler connection string
+   - Format: `postgresql://postgres.[project-ref]:[password]@aws-1-[region].pooler.supabase.com:5432/postgres`
+   - Note: The exact format may vary by region (e.g., `aws-1-eu-west-1` or `aws-0-us-east-1`)
+
+3. **Add to your `.env` file**:
+   ```env
+   # Supabase Session Pooler (IPv4 compatible)
+   DATABASE_URL=postgresql://postgres.[project-ref]:[password]@aws-1-[region].pooler.supabase.com:5432/postgres
+   ```
+   **Note**: Make sure to URL-encode special characters in your password (e.g., `@` becomes `%40`)
+
+4. **Run database migrations**:
+   ```bash
+   npm run setup:db
+   ```
+   The setup script will automatically detect Supabase and skip database creation (database is pre-created).
+
+5. **Verify tables are created**:
+   - Go to Supabase Dashboard → Table Editor
+   - You should see all tables: `pnodes`, `pnode_stats`, `pnode_events`, `alerts`, `alert_notifications`, `credits_history`
+
+**Important Notes**:
+- **IPv4 Networks**: Use the "Session Pooler" connection string (port 5432) - this is IPv4 compatible
+- **IPv6 Networks**: Can use either "URI" (direct) or "Session Pooler" connection strings
+- **Password Encoding**: If your password contains special characters (like `@`, `#`, `%`), URL-encode them in the connection string (e.g., `@` becomes `%40`)
+- **Production**: The Session Pooler is recommended for production as it handles connection pooling automatically
+
+### Option 2: Local PostgreSQL
+
+If you prefer to run PostgreSQL locally:
+
+1. **Install PostgreSQL** (if not already installed):
+   ```bash
+   # macOS (Homebrew)
+   brew install postgresql@16
+   brew services start postgresql@16
+   
+   # Linux (Ubuntu/Debian)
+   sudo apt-get install postgresql-16
+   sudo systemctl start postgresql
+   ```
+
+2. **Add to your `.env` file**:
+   ```env
+   DATABASE_URL=postgresql://postgres:password@localhost:5432/xandeum_analytics
+   ```
+
+3. **Run database setup**:
+   ```bash
+   npm run setup:db
+   ```
+   This will create the database and run migrations.
+
+---
+
 ## Installation
 
 1. **Clone and install dependencies**:
@@ -83,6 +159,11 @@ HOST=0.0.0.0
 NODE_ENV=development
 
 # PostgreSQL Database (required)
+# For local PostgreSQL:
+# DATABASE_URL=postgresql://postgres:password@localhost:5432/xandeum_analytics
+# For Supabase (Session Pooler - IPv4 compatible):
+# DATABASE_URL=postgresql://postgres.[project-ref]:[password]@aws-1-[region].pooler.supabase.com:5432/postgres
+# Note: URL-encode special characters in password (e.g., @ becomes %40)
 DATABASE_URL=postgresql://postgres:password@localhost:5432/xandeum_analytics
 
 # Redis Cache (optional - app works without it)
@@ -110,17 +191,20 @@ ALERT_CHECK_INTERVAL=60
 
 3. **Setup the database**:
 
-The easiest way is to use the automated setup script:
+If you haven't set up your database yet, see the [Database Setup](#database-setup) section above.
+
+The automated setup script works for both local and hosted databases:
 
 ```bash
 npm run setup:db
 ```
 
 This script will:
-- Create the `xandeum_analytics` database if it doesn't exist
+- For local PostgreSQL: Create the `xandeum_analytics` database if it doesn't exist
+- For hosted databases (Supabase, Neon, etc.): Skip database creation (database is pre-created)
 - Run database migrations to set up all tables
 
-**Alternative manual setup**:
+**Alternative manual setup (local PostgreSQL only)**:
 
 ```bash
 # Create database manually
@@ -608,7 +692,7 @@ npx tsc --noEmit
 | `PORT` | 3000 | Server port |
 | `HOST` | 0.0.0.0 | Server host |
 | `NODE_ENV` | development | Environment mode |
-| `DATABASE_URL` | - | PostgreSQL connection string |
+| `DATABASE_URL` | - | PostgreSQL connection string (local or hosted like Supabase) |
 | `REDIS_URL` | redis://localhost:6379 | Redis connection string |
 | `PRPC_ENDPOINT` | https://xandeum.network/prpc | Xandeum pRPC endpoint |
 | `STATS_POLL_INTERVAL` | 30 | Stats collection interval (seconds) |
@@ -668,6 +752,8 @@ npm run db:push
 
 If you see connection errors:
 
+**For Local PostgreSQL:**
+
 1. **Check if PostgreSQL is running:**
    ```bash
    # macOS (Homebrew)
@@ -685,6 +771,42 @@ If you see connection errors:
 3. **Test connection:**
    ```bash
    psql $DATABASE_URL -c "SELECT 1"
+   ```
+
+**For Supabase/Hosted Databases:**
+
+1. **Verify your connection string:**
+   - Get the connection string from your Supabase dashboard (Project Settings → Database)
+   - **IPv4 Networks**: Use the "Session Pooler" connection string (not "URI")
+   - Make sure you're using the correct password (the one you set when creating the project)
+   - **Password encoding**: If your password contains special characters, URL-encode them (e.g., `@` → `%40`, `#` → `%23`)
+   - Check that the connection string format is correct
+
+2. **Common connection string issues:**
+   - **"Not IPv4 compatible" error**: Use the Session Pooler connection string instead of URI
+   - **"Tenant or user not found"**: Check that the region in your connection string matches your project region
+   - **"getaddrinfo ENOTFOUND"**: Verify the hostname is correct (should be `aws-0-[region]` or `aws-1-[region].pooler.supabase.com`)
+
+3. **Check network/firewall:**
+   - Ensure your network allows outbound connections to Supabase
+   - Some corporate networks may block database connections
+   - If on IPv4, you must use the Session Pooler connection string
+
+4. **Verify project status:**
+   - Go to Supabase dashboard and ensure your project is active
+   - Check if there are any service notifications
+   - Wait for project provisioning to complete (~2 minutes after creation)
+
+5. **Test connection:**
+   ```bash
+   # Test with psql (if installed)
+   psql $DATABASE_URL -c "SELECT 1"
+   
+   # Or test with the setup script
+   npm run setup:db
+   
+   # Or check tables directly
+   node scripts/check-tables.js
    ```
 
 ### Redis Connection Errors
