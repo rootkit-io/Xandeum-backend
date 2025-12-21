@@ -232,7 +232,11 @@ export class CreditsService {
       FROM pnodes
     `);
 
-    const stats = result[0] as {
+    const statsRow = result[0];
+    if (!statsRow) {
+      throw new Error('Failed to fetch credits statistics');
+    }
+    const stats = statsRow as {
       total_credits: number;
       total_pods: number;
       average_credits: number;

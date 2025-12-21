@@ -21,7 +21,9 @@ const idParamSchema = z.object({
 function toCSV(data: Record<string, unknown>[]): string {
   if (data.length === 0) return '';
 
-  const headers = Object.keys(data[0]!);
+  const firstRow = data[0];
+  if (!firstRow) return '';
+  const headers = Object.keys(firstRow);
   const csvRows = [headers.join(',')];
 
   for (const row of data) {
@@ -222,7 +224,11 @@ export const exportRoutes: FastifyPluginAsync = async (app) => {
       FROM pnodes
     `);
 
-    const stats = statsResult[0] as Record<string, unknown>;
+    const statsRow = statsResult[0];
+    if (!statsRow) {
+      throw new Error('Failed to fetch network summary stats');
+    }
+    const stats = statsRow as Record<string, unknown>;
 
     const summary = {
       exportedAt: new Date().toISOString(),

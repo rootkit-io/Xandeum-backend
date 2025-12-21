@@ -28,21 +28,25 @@ export function isPrivateIp(ip: string): boolean {
   if (!isValidIpv4(ip)) return false;
   
   const parts = ip.split('.').map(Number);
+  const firstOctet = parts[0];
+  const secondOctet = parts[1];
+  
+  if (firstOctet === undefined) return false;
   
   // 10.0.0.0/8
-  if (parts[0] === 10) return true;
+  if (firstOctet === 10) return true;
   
   // 172.16.0.0/12
-  if (parts[0] === 172 && parts[1] >= 16 && parts[1] <= 31) return true;
+  if (firstOctet === 172 && secondOctet !== undefined && secondOctet >= 16 && secondOctet <= 31) return true;
   
   // 192.168.0.0/16
-  if (parts[0] === 192 && parts[1] === 168) return true;
+  if (firstOctet === 192 && secondOctet !== undefined && secondOctet === 168) return true;
   
   // 127.0.0.0/8 (localhost)
-  if (parts[0] === 127) return true;
+  if (firstOctet === 127) return true;
   
   // 169.254.0.0/16 (link-local)
-  if (parts[0] === 169 && parts[1] === 254) return true;
+  if (firstOctet === 169 && secondOctet !== undefined && secondOctet === 254) return true;
   
   return false;
 }
@@ -72,9 +76,10 @@ export function sanitizeIp(ip: string | null | undefined): string | null {
   const trimmed = ip.trim();
   
   // Remove port if included (e.g., "192.168.1.1:6000" -> "192.168.1.1")
-  const withoutPort = trimmed.split(':')[0];
+  const parts = trimmed.split(':');
+  const withoutPort = parts[0];
   
-  if (!isValidIp(withoutPort)) return null;
+  if (!withoutPort || !isValidIp(withoutPort)) return null;
   
   return withoutPort;
 }
