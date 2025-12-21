@@ -1,0 +1,40 @@
+services:
+  - type: web
+    name: xandeum-pnode-analytics-backend
+    env: node
+    plan: starter
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: 10000
+      - key: HOST
+        value: 0.0.0.0
+      - key: DATABASE_URL
+        sync: false
+      - key: REDIS_URL
+        sync: false
+        optional: true
+      - key: PRPC_PORT
+        value: 6000
+      - key: POD_CREDITS_ENDPOINT
+        value: https://podcredits.xandeum.network/api/pods-credits
+      - key: SEED_NODES
+        value: 173.212.207.32,152.53.236.91,62.171.138.27,89.123.115.81,45.151.122.77,161.97.185.116,192.190.136.28,173.249.3.118
+      - key: STATS_POLL_INTERVAL
+        value: 30
+      - key: DISCOVERY_INTERVAL
+        value: 300
+      - key: CLEANUP_HOUR
+        value: 3
+      - key: ALERT_CHECK_INTERVAL
+        value: 60
+      - key: PRPC_TIMEOUT
+        value: 10000
+      - key: PRPC_RETRIES
+        value: 2
+      - key: PRPC_RETRY_DELAY
+        value: 1000
+
