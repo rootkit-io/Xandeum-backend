@@ -18,11 +18,15 @@ function parseDatabaseUrl(url: string): { baseUrl: string; databaseName: string 
   } catch {
     // Fallback parsing for non-URL format
     const match = url.match(/postgresql:\/\/([^/]+)\/(.+)/);
-    if (match && match[2]) {
-      return {
-        baseUrl: `postgresql://${match[1]}/postgres`,
-        databaseName: match[2],
-      };
+    if (match) {
+      const hostPart = match[1];
+      const dbName = match[2];
+      if (hostPart && dbName) {
+        return {
+          baseUrl: `postgresql://${hostPart}/postgres`,
+          databaseName: dbName,
+        };
+      }
     }
     throw new Error('Invalid DATABASE_URL format');
   }
