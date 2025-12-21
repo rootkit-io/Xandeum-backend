@@ -199,9 +199,12 @@ export class PRPCClient {
 export function parseAddress(address: string): { ip: string; port: number } | null {
   const match = address.match(/^([^:]+):(\d+)$/);
   if (!match) return null;
+  const ip = match[1];
+  const portStr = match[2];
+  if (!ip || !portStr) return null;
   return {
-    ip: match[1]!,
-    port: parseInt(match[2]!, 10),
+    ip,
+    port: parseInt(portStr, 10),
   };
 }
 

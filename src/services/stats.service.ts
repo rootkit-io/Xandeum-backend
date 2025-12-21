@@ -79,7 +79,11 @@ export class StatsService {
       FROM latest_stats
     `);
 
-    const aggStats = latestStatsQuery[0] as {
+    const aggStatsRow = latestStatsQuery[0];
+    if (!aggStatsRow) {
+      throw new Error('Failed to fetch aggregated stats');
+    }
+    const aggStats = aggStatsRow as {
       avg_cpu: number;
       avg_memory: number;
       total_storage: number;
