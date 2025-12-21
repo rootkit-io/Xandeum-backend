@@ -18,7 +18,7 @@ function parseDatabaseUrl(url: string): { baseUrl: string; databaseName: string 
   } catch {
     // Fallback parsing for non-URL format
     const match = url.match(/postgresql:\/\/([^/]+)\/(.+)/);
-    if (match) {
+    if (match && match[2]) {
       return {
         baseUrl: `postgresql://${match[1]}/postgres`,
         databaseName: match[2],

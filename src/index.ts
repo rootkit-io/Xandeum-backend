@@ -125,7 +125,7 @@ async function bootstrap() {
           })),
         };
       } catch (error) {
-        reply.status(500).send({
+        return reply.status(500).send({
           error: 'Failed to check pRPC ports',
           message: error instanceof Error ? error.message : 'Unknown error',
         });
@@ -152,7 +152,7 @@ async function bootstrap() {
           endpoint: `http://${result.host}:${result.port}/rpc`,
         };
       } catch (error) {
-        reply.status(500).send({
+        return reply.status(500).send({
           error: 'Failed to check pRPC port',
           message: error instanceof Error ? error.message : 'Unknown error',
         });
