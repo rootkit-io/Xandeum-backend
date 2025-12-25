@@ -139,6 +139,10 @@ export class StatsService {
     }
 
     // Get time-bucketed stats
+    // Note: postgres library requires dates as ISO strings in raw SQL
+    const fromStr = from.toISOString();
+    const nowStr = now.toISOString();
+    
     const trendQuery = await db.execute(sql`
       WITH time_buckets AS (
         SELECT
@@ -148,8 +152,8 @@ export class StatsService {
           AVG(memory_usage) as avg_memory,
           SUM(used_storage) as total_storage
         FROM pnode_stats
-        WHERE recorded_at >= ${from}
-          AND recorded_at <= ${now}
+        WHERE recorded_at >= ${fromStr}
+          AND recorded_at <= ${nowStr}
         GROUP BY bucket
         ORDER BY bucket
       )
@@ -164,8 +168,8 @@ export class StatsService {
           SUM(CASE WHEN event_type = 'online' THEN 1 ELSE 0 END) -
           SUM(CASE WHEN event_type = 'offline' THEN 1 ELSE 0 END) as net_change
         FROM pnode_events
-        WHERE occurred_at >= ${from}
-          AND occurred_at <= ${now}
+        WHERE occurred_at >= ${fromStr}
+          AND occurred_at <= ${nowStr}
           AND event_type IN ('online', 'offline')
         GROUP BY bucket
         ORDER BY bucket
