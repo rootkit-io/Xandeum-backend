@@ -11,6 +11,7 @@ import { statsRoutes } from './routes/stats.js';
 import { alertsRoutes } from './routes/alerts.js';
 import { leaderboardRoutes } from './routes/leaderboard.js';
 import { exportRoutes } from './routes/export.js';
+import analyticsRoutes from './routes/analytics.js';
 import { websocketHandler } from './websocket/handler.js';
 import { startCollectorJobs, stopCollectorJobs } from './jobs/collector.js';
 import { checkPrpcPorts, checkTcpPort } from './utils/port-checker.js';
@@ -171,10 +172,21 @@ async function bootstrap() {
           alerts: '/api/alerts',
           leaderboard: '/api/leaderboard',
           export: '/api/export',
+          analytics: '/api/analytics',
           websocket: '/ws',
           health: '/health',
           healthPrpc: '/health/prpc',
           diagnostics: '/api/pnodes/diagnostics/invalid-ips',
+        },
+        analyticsEndpoints: {
+          chartUptime: '/api/analytics/chart/uptime?period=7d&interval=1h',
+          chartStorage: '/api/analytics/chart/storage?period=30d&interval=1d',
+          chartPerformance: '/api/analytics/chart/performance?period=24h&interval=15m',
+          geographic: '/api/analytics/geographic',
+          healthDistribution: '/api/analytics/health-distribution',
+          anomalies: '/api/analytics/anomalies',
+          connectionHealth: '/api/analytics/connection-health',
+          networkOverview: '/api/analytics/network-overview',
         },
         documentation: 'See README.md for full API documentation',
       };
@@ -186,6 +198,7 @@ async function bootstrap() {
     await app.register(alertsRoutes, { prefix: '/api/alerts' });
     await app.register(leaderboardRoutes, { prefix: '/api/leaderboard' });
     await app.register(exportRoutes, { prefix: '/api/export' });
+    await app.register(analyticsRoutes, { prefix: '/api/analytics' });
 
     // Register WebSocket handler
     await app.register(websocketHandler);
@@ -198,7 +211,7 @@ async function bootstrap() {
       await app.listen({ port: config.port, host: config.host });
       console.log(`🚀 Xandeum pNode Analytics API running at http://${config.host}:${config.port}`);
       console.log(`📊 Environment: ${config.nodeEnv}`);
-      console.log(`📈 Endpoints: /api/pnodes, /api/stats, /api/alerts, /api/leaderboard, /api/export`);
+      console.log(`📈 Endpoints: /api/pnodes, /api/stats, /api/alerts, /api/leaderboard, /api/export, /api/analytics`);
     } catch (err: unknown) {
       if (err && typeof err === 'object' && 'code' in err && err.code === 'EADDRINUSE') {
         console.error('\n❌ Port conflict detected!');

@@ -5,14 +5,20 @@ import { db, pnodes, pnodeStats, pnodeEvents, creditsHistory } from '../db/index
 import { pnodeService } from '../services/pnode.service.js';
 import { alertService } from '../services/alert.service.js';
 import { creditsService } from '../services/credits.service.js';
+import { geolocationService } from '../services/geolocation.service.js';
+import { scoringService } from '../services/scoring.service.js';
+import { anomalyService } from '../services/anomaly.service.js';
 import { deleteCache, deleteCachePattern, CACHE_KEYS } from '../cache/redis.js';
 import { broadcastToAll } from '../websocket/handler.js';
+import { circuitBreakerRegistry } from '../prpc/circuit-breaker.js';
+import { startConnectionPool, stopConnectionPool, getConnectionPool } from '../prpc/connection-pool.js';
 
 // Store scheduled tasks for cleanup
 const scheduledTasks: cron.ScheduledTask[] = [];
 
 /**
  * Poll all online pNodes for latest stats
+ * Uses circuit breaker to skip unhealthy nodes
  */
 async function pollActiveNodes() {
   console.log('[Collector] Starting stats poll...');
@@ -27,19 +33,40 @@ async function pollActiveNodes() {
 
     let successCount = 0;
     let failCount = 0;
+    let skippedCount = 0;
 
     // Poll in batches to avoid overwhelming the network
     const batchSize = 10;
     for (let i = 0; i < onlinePNodes.length; i += batchSize) {
       const batch = onlinePNodes.slice(i, i + batchSize);
       const results = await Promise.allSettled(
-        batch.map((pnode) => pnodeService.pollPNode(pnode))
+        batch.map(async (pnode) => {
+          // Skip nodes without IP address
+          if (!pnode.ipAddress) {
+            skippedCount++;
+            return false;
+          }
+          
+          // Check circuit breaker before polling
+          const canAttempt = circuitBreakerRegistry.canAttempt(
+            pnode.ipAddress, 
+            config.prpcPort
+          );
+          
+          if (!canAttempt) {
+            // Skip nodes with open circuit breakers
+            skippedCount++;
+            return false;
+          }
+          
+          return pnodeService.pollPNode(pnode);
+        })
       );
 
       for (const result of results) {
         if (result.status === 'fulfilled' && result.value) {
           successCount++;
-        } else {
+        } else if (result.status === 'rejected') {
           failCount++;
         }
       }
@@ -49,8 +76,14 @@ async function pollActiveNodes() {
     const totalPolled = successCount + failCount;
     const successRate = totalPolled > 0 ? ((successCount / totalPolled) * 100).toFixed(1) : '0';
     
+    // Get circuit breaker stats
+    const cbStats = circuitBreakerRegistry.getStats();
+    
     console.log(
-      `[Collector] Stats poll complete: ${successCount} success, ${failCount} failed (${successRate}% success rate), took ${duration}ms`
+      `[Collector] Stats poll complete: ${successCount} success, ${failCount} failed, ${skippedCount} skipped (${successRate}% success rate), took ${duration}ms`
+    );
+    console.log(
+      `[Collector] Circuit breakers: ${cbStats.open} open, ${cbStats.halfOpen} half-open, ${cbStats.closed} closed`
     );
     
     // Warn if success rate is very low
@@ -82,6 +115,8 @@ async function pollActiveNodes() {
       data: {
         successCount,
         failCount,
+        skippedCount,
+        circuitBreakers: cbStats,
         timestamp: new Date().toISOString(),
       },
     });
@@ -169,6 +204,104 @@ async function syncCredits() {
 }
 
 /**
+ * Update geolocation data for pNodes without location info
+ */
+async function updateGeolocation() {
+  console.log('[Collector] Starting geolocation update...');
+  const startTime = Date.now();
+
+  try {
+    // Get pNodes without geolocation data
+    const nodesWithoutGeo = await db
+      .select()
+      .from(pnodes)
+      .where(sql`${pnodes.country} IS NULL OR ${pnodes.country} = ''`)
+      .limit(50); // Process in batches to respect API rate limits
+
+    if (nodesWithoutGeo.length === 0) {
+      console.log('[Collector] All pNodes have geolocation data');
+      return;
+    }
+
+    let updated = 0;
+    for (const pnode of nodesWithoutGeo) {
+      if (!pnode.ipAddress) continue; // Skip nodes without IP
+      
+      try {
+        const geo = await geolocationService.getLocation(pnode.ipAddress);
+        
+        if (geo.country !== 'Unknown') {
+          await db.execute(sql`
+            UPDATE pnodes
+            SET country = ${geo.country},
+                city = ${geo.city},
+                latitude = ${geo.latitude},
+                longitude = ${geo.longitude},
+                isp = ${geo.isp}
+            WHERE id = ${pnode.id}
+          `);
+          updated++;
+        }
+      } catch (error) {
+        console.error(`[Collector] Geolocation error for ${pnode.ipAddress}:`, error);
+      }
+    }
+
+    const duration = Date.now() - startTime;
+    console.log(`[Collector] Geolocation update complete: ${updated} updated, took ${duration}ms`);
+  } catch (error) {
+    console.error('[Collector] Geolocation update error:', error);
+  }
+}
+
+/**
+ * Update health scores for all pNodes
+ */
+async function updateHealthScores() {
+  console.log('[Collector] Starting health score update...');
+  const startTime = Date.now();
+
+  try {
+    const result = await scoringService.updateHealthScores();
+    const duration = Date.now() - startTime;
+    
+    console.log(`[Collector] Health scores updated: ${result.updated} nodes, ${result.errors} errors, took ${duration}ms`);
+    
+    // Broadcast score update
+    broadcastToAll({
+      type: 'health_scores_updated',
+      data: {
+        updated: result.updated,
+        timestamp: new Date().toISOString(),
+      },
+    });
+  } catch (error) {
+    console.error('[Collector] Health score update error:', error);
+  }
+}
+
+/**
+ * Run anomaly detection checks
+ */
+async function runAnomalyDetection() {
+  console.log('[Collector] Running anomaly detection...');
+  const startTime = Date.now();
+
+  try {
+    const anomalies = await anomalyService.runDetection();
+    const duration = Date.now() - startTime;
+    
+    if (anomalies.length > 0) {
+      console.log(`[Collector] Detected ${anomalies.length} anomalies, took ${duration}ms`);
+    } else {
+      console.log(`[Collector] No anomalies detected, took ${duration}ms`);
+    }
+  } catch (error) {
+    console.error('[Collector] Anomaly detection error:', error);
+  }
+}
+
+/**
  * Clean up old data to prevent database bloat
  */
 async function cleanupOldData() {
@@ -208,6 +341,9 @@ async function cleanupOldData() {
     // Clear all caches after cleanup
     await deleteCachePattern('pnodes:*');
     await deleteCachePattern('stats:*');
+    
+    // Clear scoring cache
+    scoringService.clearCache();
   } catch (error) {
     console.error('[Collector] Cleanup error:', error);
   }
@@ -218,6 +354,9 @@ async function cleanupOldData() {
  */
 export function startCollectorJobs() {
   console.log('[Collector] Starting scheduled jobs...');
+
+  // Start connection pool for smart connection management
+  startConnectionPool();
 
   // Poll active nodes every 30 seconds
   const statsPollCron = `*/${config.statsPollInterval} * * * * *`;
@@ -254,6 +393,30 @@ export function startCollectorJobs() {
   scheduledTasks.push(creditsTask);
   console.log('[Collector] Credits sync scheduled: every 10 minutes');
 
+  // Update geolocation every 15 minutes (rate-limited API)
+  const geoTask = cron.schedule('*/15 * * * *', updateGeolocation, {
+    scheduled: true,
+    runOnInit: true, // Update geolocation on startup
+  });
+  scheduledTasks.push(geoTask);
+  console.log('[Collector] Geolocation update scheduled: every 15 minutes');
+
+  // Update health scores every 5 minutes
+  const scoringTask = cron.schedule('*/5 * * * *', updateHealthScores, {
+    scheduled: true,
+    runOnInit: false, // Wait for some data before scoring
+  });
+  scheduledTasks.push(scoringTask);
+  console.log('[Collector] Health scoring scheduled: every 5 minutes');
+
+  // Run anomaly detection every 2 minutes
+  const anomalyTask = cron.schedule('*/2 * * * *', runAnomalyDetection, {
+    scheduled: true,
+    runOnInit: false,
+  });
+  scheduledTasks.push(anomalyTask);
+  console.log('[Collector] Anomaly detection scheduled: every 2 minutes');
+
   // Cleanup at configured hour (default 3 AM)
   const cleanupTask = cron.schedule(`0 ${config.cleanupHour} * * *`, cleanupOldData, {
     scheduled: true,
@@ -275,13 +438,19 @@ export function stopCollectorJobs() {
   }
 
   scheduledTasks.length = 0;
+  
+  // Stop connection pool
+  stopConnectionPool();
+  
   console.log('[Collector] All jobs stopped');
 }
 
 /**
  * Manually trigger a specific job
  */
-export async function triggerJob(jobName: 'poll' | 'discover' | 'alerts' | 'credits' | 'cleanup') {
+export async function triggerJob(
+  jobName: 'poll' | 'discover' | 'alerts' | 'credits' | 'cleanup' | 'geolocation' | 'scoring' | 'anomaly'
+) {
   switch (jobName) {
     case 'poll':
       await pollActiveNodes();
@@ -298,6 +467,50 @@ export async function triggerJob(jobName: 'poll' | 'discover' | 'alerts' | 'cred
     case 'cleanup':
       await cleanupOldData();
       break;
+    case 'geolocation':
+      await updateGeolocation();
+      break;
+    case 'scoring':
+      await updateHealthScores();
+      break;
+    case 'anomaly':
+      await runAnomalyDetection();
+      break;
   }
+}
+
+/**
+ * Get connection pool statistics
+ */
+export function getPoolStats() {
+  return getConnectionPool().getStats();
+}
+
+/**
+ * Get circuit breaker statistics
+ */
+export function getCircuitBreakerStats() {
+  return circuitBreakerRegistry.getStats();
+}
+
+/**
+ * Get all host health statuses
+ */
+export function getHostHealthStatuses() {
+  return getConnectionPool().getAllHostHealth();
+}
+
+/**
+ * Reset circuit breaker for a specific host
+ */
+export function resetHostCircuit(host: string, port: number) {
+  getConnectionPool().resetHost(host, port);
+}
+
+/**
+ * Reset all circuit breakers
+ */
+export function resetAllCircuits() {
+  getConnectionPool().resetAll();
 }
 

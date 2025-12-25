@@ -17,6 +17,15 @@ export const pnodes = pgTable('pnodes', {
   uptimePercentage: real('uptime_percentage').default(0),
   totalChecks: integer('total_checks').default(0),
   successfulChecks: integer('successful_checks').default(0),
+  // Geolocation data
+  country: text('country'),
+  city: text('city'),
+  latitude: real('latitude'),
+  longitude: real('longitude'),
+  isp: text('isp'),
+  // Health scoring
+  healthScore: integer('health_score'),
+  avgResponseTime: real('avg_response_time'),
   // Timestamps
   firstSeenAt: timestamp('first_seen_at', { withTimezone: true }).notNull().defaultNow(),
   lastSeenAt: timestamp('last_seen_at', { withTimezone: true }).notNull().defaultNow(),
@@ -29,6 +38,8 @@ export const pnodes = pgTable('pnodes', {
   index('pnodes_last_seen_idx').on(table.lastSeenAt),
   index('pnodes_credits_idx').on(table.credits),
   index('pnodes_credits_rank_idx').on(table.creditsRank),
+  index('pnodes_country_idx').on(table.country),
+  index('pnodes_health_score_idx').on(table.healthScore),
 ]);
 
 // pNode stats table - time-series data for pNode metrics
@@ -123,6 +134,24 @@ export const alertNotifications = pgTable('alert_notifications', {
   index('alert_notifications_triggered_at_idx').on(table.triggeredAt),
 ]);
 
+// Anomalies table - detected network anomalies
+export const anomalies = pgTable('anomalies', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  type: text('type').notNull(), // mass_offline, performance_degradation, storage_anomaly, version_rollback
+  severity: text('severity').notNull(), // low, medium, high, critical
+  affectedNodes: integer('affected_nodes'),
+  description: text('description'),
+  metadata: jsonb('metadata').$type<Record<string, unknown>>(),
+  isActive: boolean('is_active').notNull().default(true),
+  detectedAt: timestamp('detected_at', { withTimezone: true }).notNull().defaultNow(),
+  resolvedAt: timestamp('resolved_at', { withTimezone: true }),
+}, (table) => [
+  index('anomalies_type_idx').on(table.type),
+  index('anomalies_severity_idx').on(table.severity),
+  index('anomalies_active_idx').on(table.isActive),
+  index('anomalies_detected_at_idx').on(table.detectedAt),
+]);
+
 // Relations
 export const pnodesRelations = relations(pnodes, ({ many }) => ({
   stats: many(pnodeStats),
@@ -185,4 +214,6 @@ export type AlertNotification = typeof alertNotifications.$inferSelect;
 export type NewAlertNotification = typeof alertNotifications.$inferInsert;
 export type CreditsHistory = typeof creditsHistory.$inferSelect;
 export type NewCreditsHistory = typeof creditsHistory.$inferInsert;
+export type AnomalyRecord = typeof anomalies.$inferSelect;
+export type NewAnomalyRecord = typeof anomalies.$inferInsert;
 

@@ -1,4 +1,19 @@
 import { config } from '../config/index.js';
+import { circuitBreakerRegistry } from './circuit-breaker.js';
+import type {
+  PodWithStats,
+  GetPodsWithStatsResponse,
+  PNodeVersion,
+  PNodeDetailedStats,
+  PNodePeers,
+  JsonRpcRequest,
+  JsonRpcResponse,
+  NormalizedPodStats,
+  QueryResult,
+} from './types.js';
+
+// Re-export types for backward compatibility
+export type { PodWithStats, GetPodsWithStatsResponse, PNodeVersion };
 
 // Known seed nodes for initial discovery (pNodes with open pRPC ports)
 // Updated with fresh public pNodes (2024)
@@ -17,65 +32,56 @@ export const SEED_NODES = [
 // Default pRPC port for pNodes v0.7.0+
 export const DEFAULT_PRPC_PORT = config.prpcPort;
 
-// Types for pRPC responses
-export interface PodWithStats {
-  address: string;           // "ip:port"
-  is_public: boolean;
-  last_seen_timestamp: number;
-  pubkey: string;
-  rpc_port: number;
-  storage_committed: number; // bytes
-  storage_usage_percent: number;
-  storage_used: number;      // bytes
-  uptime: number;            // seconds
-  version: string;
-}
-
-export interface GetPodsWithStatsResponse {
-  pods: PodWithStats[];
-}
-
-export interface PNodeVersion {
-  version: string;
-  commit?: string;
-  buildTime?: string;
-}
-
-// JSON-RPC 2.0 request/response types
-interface JsonRpcRequest {
-  jsonrpc: '2.0';
-  id: number | string;
-  method: string;
-  params?: unknown[] | undefined;
-}
-
-interface JsonRpcResponse<T> {
-  jsonrpc: '2.0';
-  id: number | string;
-  result?: T;
-  error?: {
-    code: number;
-    message: string;
-    data?: unknown;
-  };
-}
-
 export class PRPCClient {
   private host: string;
   private port: number;
   private requestId: number = 0;
+  private useCircuitBreaker: boolean;
 
-  constructor(host: string, port: number = DEFAULT_PRPC_PORT) {
+  constructor(host: string, port: number = DEFAULT_PRPC_PORT, useCircuitBreaker = true) {
     this.host = host;
     this.port = port;
+    this.useCircuitBreaker = useCircuitBreaker;
   }
 
   private get endpoint(): string {
     return `http://${this.host}:${this.port}/rpc`;
   }
 
+  /**
+   * Check if the circuit breaker allows this request
+   */
+  private checkCircuitBreaker(): boolean {
+    if (!this.useCircuitBreaker) return true;
+    return circuitBreakerRegistry.canAttempt(this.host, this.port);
+  }
+
+  /**
+   * Record success with the circuit breaker
+   */
+  private recordSuccess(latencyMs: number): void {
+    if (this.useCircuitBreaker) {
+      circuitBreakerRegistry.recordSuccess(this.host, this.port, latencyMs);
+    }
+  }
+
+  /**
+   * Record failure with the circuit breaker
+   */
+  private recordFailure(error: string): void {
+    if (this.useCircuitBreaker) {
+      circuitBreakerRegistry.recordFailure(this.host, this.port, error);
+    }
+  }
+
   private async call<T>(method: string, params?: unknown[], timeoutMs?: number): Promise<T> {
+    // Check circuit breaker first
+    if (!this.checkCircuitBreaker()) {
+      throw new Error(`pRPC circuit open: ${this.host}:${this.port} - Node marked as unhealthy`);
+    }
+
     const timeout = timeoutMs ?? config.prpcTimeout;
+    const startTime = Date.now();
     const request: JsonRpcRequest = {
       jsonrpc: '2.0',
       id: ++this.requestId,
@@ -99,28 +105,46 @@ export class PRPCClient {
       });
 
       if (!response.ok) {
-        throw new Error(`pRPC HTTP error: ${response.status} ${response.statusText}`);
+        const error = `pRPC HTTP error: ${response.status} ${response.statusText}`;
+        this.recordFailure(error);
+        throw new Error(error);
       }
 
       const json = (await response.json()) as JsonRpcResponse<T>;
 
       if (json.error) {
-        throw new Error(`pRPC error ${json.error.code}: ${json.error.message}`);
+        const error = `pRPC error ${json.error.code}: ${json.error.message}`;
+        this.recordFailure(error);
+        throw new Error(error);
       }
 
       if (json.result === undefined) {
-        throw new Error('pRPC response missing result');
+        const error = 'pRPC response missing result';
+        this.recordFailure(error);
+        throw new Error(error);
       }
+
+      // Record success
+      const latencyMs = Date.now() - startTime;
+      this.recordSuccess(latencyMs);
 
       return json.result;
     } catch (error) {
       // Provide more detailed error information
       if (error instanceof Error) {
         if (error.name === 'AbortError' || error.message.includes('aborted')) {
-          throw new Error(`pRPC timeout after ${timeout}ms connecting to ${this.endpoint}`);
+          const errMsg = `pRPC timeout after ${timeout}ms connecting to ${this.endpoint}`;
+          this.recordFailure(errMsg);
+          throw new Error(errMsg);
         }
         if (error.message.includes('ECONNREFUSED') || error.message.includes('fetch failed')) {
-          throw new Error(`pRPC connection refused: ${this.host}:${this.port} - Node may be offline or firewall blocking`);
+          const errMsg = `pRPC connection refused: ${this.host}:${this.port} - Node may be offline or firewall blocking`;
+          this.recordFailure(errMsg);
+          throw new Error(errMsg);
+        }
+        // For other errors that weren't already recorded
+        if (!error.message.includes('circuit open')) {
+          this.recordFailure(error.message);
         }
       }
       throw error;
@@ -162,8 +186,22 @@ export class PRPCClient {
    * Get detailed stats (most comprehensive, only works on public nodes)
    * Uses get-stats method - returns the most stats but requires public node
    */
-  async getStats(): Promise<Record<string, unknown>> {
-    return this.call<Record<string, unknown>>('get-stats');
+  async getStats(): Promise<PNodeDetailedStats> {
+    return this.call<PNodeDetailedStats>('get-stats');
+  }
+
+  /**
+   * Get peers list
+   */
+  async getPeers(): Promise<PNodePeers> {
+    return this.call<PNodePeers>('get-peers');
+  }
+
+  /**
+   * Get node info
+   */
+  async getInfo(): Promise<Record<string, unknown>> {
+    return this.call<Record<string, unknown>>('get-info');
   }
 
   /**
@@ -171,10 +209,29 @@ export class PRPCClient {
    */
   async ping(): Promise<boolean> {
     try {
-      await this.getPodsWithStats();
+      await this.getVersion();
       return true;
     } catch {
       return false;
+    }
+  }
+
+  /**
+   * Ping with latency measurement
+   */
+  async pingWithLatency(): Promise<{ reachable: boolean; latencyMs: number }> {
+    const startTime = Date.now();
+    try {
+      await this.getVersion();
+      return {
+        reachable: true,
+        latencyMs: Date.now() - startTime,
+      };
+    } catch {
+      return {
+        reachable: false,
+        latencyMs: Date.now() - startTime,
+      };
     }
   }
 
@@ -190,6 +247,14 @@ export class PRPCClient {
    */
   getPort(): number {
     return this.port;
+  }
+
+  /**
+   * Check if circuit breaker is healthy for this host
+   */
+  isCircuitHealthy(): boolean {
+    if (!this.useCircuitBreaker) return true;
+    return circuitBreakerRegistry.getBreaker(this.host, this.port).isHealthy();
   }
 }
 
@@ -330,19 +395,7 @@ export async function discoverFromSeedNodes(): Promise<{
 /**
  * Convert PodWithStats to a normalized format for storage
  */
-export function normalizePodStats(pod: PodWithStats): {
-  pubkey: string;
-  ipAddress: string;
-  port: number;
-  rpcPort: number;
-  version: string;
-  isPublic: boolean;
-  lastSeenTimestamp: Date;
-  storageCommitted: number;
-  storageUsed: number;
-  storageUsagePercent: number;
-  uptimeSeconds: number;
-} {
+export function normalizePodStats(pod: PodWithStats): NormalizedPodStats {
   const parsed = parseAddress(pod.address);
   
   return {
@@ -358,4 +411,32 @@ export function normalizePodStats(pod: PodWithStats): {
     storageUsagePercent: pod.storage_usage_percent,
     uptimeSeconds: pod.uptime,
   };
+}
+
+/**
+ * Query with circuit breaker and latency tracking
+ */
+export async function queryPNodeWithMetrics(
+  ipAddress: string,
+  port: number = DEFAULT_PRPC_PORT
+): Promise<QueryResult<PodWithStats[]>> {
+  const client = new PRPCClient(ipAddress, port);
+  const startTime = Date.now();
+
+  try {
+    const pods = await client.getPodsWithStats();
+    return {
+      success: true,
+      data: pods,
+      latencyMs: Date.now() - startTime,
+      timestamp: new Date(),
+    };
+  } catch (error) {
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : 'Unknown error',
+      latencyMs: Date.now() - startTime,
+      timestamp: new Date(),
+    };
+  }
 }
