@@ -1,5 +1,5 @@
 /**
- * TanStack Query hooks for Statistics - v2.0
+ * TanStack Query hooks for Statistics - v2.0 Client-Side
  */
 
 import { useQuery } from '@tanstack/react-query'
@@ -18,7 +18,7 @@ export const statsKeys = {
 }
 
 /**
- * Get current network-wide statistics
+ * Get current network-wide statistics (computed client-side)
  */
 export function useNetworkStats() {
   return useQuery({
@@ -30,56 +30,56 @@ export function useNetworkStats() {
 }
 
 /**
- * Get list of snapshots
+ * Get list of snapshots (not available in client-side mode)
  */
 export function useSnapshots(params?: PeriodQueryParams) {
   return useQuery({
     queryKey: statsKeys.snapshots(params),
-    queryFn: () => statsApi.getSnapshots(params),
+    queryFn: () => statsApi.getSnapshots(),
     staleTime: 60000,
   })
 }
 
 /**
- * Get network size over time
+ * Get network size over time (limited in client-side mode)
  */
 export function useNetworkSize(params?: PeriodQueryParams) {
   return useQuery({
     queryKey: statsKeys.networkSize(params),
-    queryFn: () => statsApi.getNetworkSize(params),
+    queryFn: () => statsApi.getNetworkSize(),
     staleTime: 60000,
   })
 }
 
 /**
- * Get storage trend over time
+ * Get storage trend over time (limited in client-side mode)
  */
 export function useStorageTrend(params?: PeriodQueryParams) {
   return useQuery({
     queryKey: statsKeys.storageTrend(params),
-    queryFn: () => statsApi.getStorageTrend(params),
+    queryFn: () => statsApi.getStorageTrend(),
     staleTime: 60000,
   })
 }
 
 /**
- * Get version trend over time
+ * Get version trend over time (limited in client-side mode)
  */
 export function useVersionTrend(params?: PeriodQueryParams) {
   return useQuery({
     queryKey: statsKeys.versionTrend(params),
-    queryFn: () => statsApi.getVersionTrend(params),
+    queryFn: () => statsApi.getVersionTrend(),
     staleTime: 60000,
   })
 }
 
 /**
- * Get new nodes discovered
+ * Get new nodes discovered (not available in client-side mode)
  */
 export function useNewNodes(params?: PeriodQueryParams) {
   return useQuery({
     queryKey: statsKeys.newNodes(params),
-    queryFn: () => statsApi.getNewNodes(params),
+    queryFn: () => statsApi.getNewNodes(),
     staleTime: 60000,
   })
 }

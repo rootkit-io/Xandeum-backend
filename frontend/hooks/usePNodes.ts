@@ -1,10 +1,10 @@
 /**
- * TanStack Query hooks for pNodes - v2.0
+ * TanStack Query hooks for pNodes - v2.0 Client-Side
  */
 
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import * as pnodesApi from '@/lib/api/pnodes'
-import type { PNodesQueryParams, RankingQueryParams, HistoryQueryParams } from '@/types/api'
+import type { PNodesQueryParams, RankingQueryParams } from '@/types/api'
 
 // Query keys
 export const pnodesKeys = {
@@ -15,8 +15,6 @@ export const pnodesKeys = {
   ranking: (params?: RankingQueryParams) => [...pnodesKeys.all, 'ranking', params] as const,
   details: () => [...pnodesKeys.all, 'detail'] as const,
   detail: (pubkey: string) => [...pnodesKeys.details(), pubkey] as const,
-  history: (pubkey: string, params?: HistoryQueryParams) =>
-    [...pnodesKeys.detail(pubkey), 'history', params] as const,
   versions: () => [...pnodesKeys.all, 'versions'] as const,
 }
 
@@ -67,22 +65,6 @@ export function usePNode(pubkey: string, enabled = true) {
 }
 
 /**
- * Get observation history for a pNode
- */
-export function usePNodeHistory(
-  pubkey: string,
-  params?: HistoryQueryParams,
-  enabled = true
-) {
-  return useQuery({
-    queryKey: pnodesKeys.history(pubkey, params),
-    queryFn: () => pnodesApi.getPNodeHistory(pubkey, params),
-    enabled: enabled && !!pubkey,
-    staleTime: 60000,
-  })
-}
-
-/**
  * Get version distribution
  */
 export function useVersions() {
@@ -94,7 +76,7 @@ export function useVersions() {
 }
 
 /**
- * Trigger a manual snapshot
+ * Trigger a manual refresh (clears cache and refetches)
  */
 export function useTriggerSnapshot() {
   const queryClient = useQueryClient()
@@ -102,6 +84,7 @@ export function useTriggerSnapshot() {
   return useMutation({
     mutationFn: () => pnodesApi.triggerSnapshot(),
     onSuccess: () => {
+      pnodesApi.clearCache()
       queryClient.invalidateQueries({ queryKey: pnodesKeys.all })
     },
   })

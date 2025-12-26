@@ -74,7 +74,7 @@ export function LeaderboardPage() {
         <GlassCard className="p-4 text-center">
           <FaDatabase className="w-6 h-6 text-purple-400 mx-auto mb-2" />
           <p className="text-2xl font-bold text-white">
-            {statsData?.storage?.total_committed_formatted || '0'}
+            {statsData?.total_storage_committed_formatted || '0'}
           </p>
           <p className="text-xs text-white/50">Total Committed</p>
         </GlassCard>

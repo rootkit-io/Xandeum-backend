@@ -1,68 +1,35 @@
 /**
- * pNodes API functions - v2.0
+ * pNodes API functions - v2.0 Client-Side
+ * Uses client-side pRPC instead of backend
  */
 
-import { get, post } from '@/lib/api/client'
-import type {
-  PNode,
-  PNodesQueryParams,
-  PNodesResponse,
-  SearchResponse,
-  RankingResponse,
-  RankingQueryParams,
-  PNodeHistoryResponse,
-  HistoryQueryParams,
-  VersionsResponse,
-} from '@/types/api'
+export {
+  getPNodes,
+  searchPNodes,
+  getRanking,
+  getPNode,
+  getVersions,
+  triggerSnapshot,
+  clearCache,
+  type PNodesResponse,
+  type SearchResponse,
+  type RankingResponse,
+  type VersionsResponse,
+} from '@/lib/api/pnodes'
 
-/**
- * Get all pNodes with filtering and pagination
- */
-export async function getPNodes(params?: PNodesQueryParams): Promise<PNodesResponse> {
-  return get<PNodesResponse>('/pnodes', params)
-}
-
-/**
- * Search pNodes by pubkey
- */
-export async function searchPNodes(query: string): Promise<SearchResponse> {
-  return get<SearchResponse>(`/pnodes/search/${encodeURIComponent(query)}`)
-}
-
-/**
- * Get pNode ranking by storage
- */
-export async function getRanking(params?: RankingQueryParams): Promise<RankingResponse> {
-  return get<RankingResponse>('/pnodes/ranking', params)
-}
-
-/**
- * Get a specific pNode by pubkey
- */
-export async function getPNode(pubkey: string): Promise<PNode> {
-  return get<PNode>(`/pnodes/${encodeURIComponent(pubkey)}`)
-}
-
-/**
- * Get observation history for a pNode
- */
-export async function getPNodeHistory(
-  pubkey: string,
-  params?: HistoryQueryParams
-): Promise<PNodeHistoryResponse> {
-  return get<PNodeHistoryResponse>(`/pnodes/${encodeURIComponent(pubkey)}/history`, params)
-}
-
-/**
- * Get version distribution
- */
-export async function getVersions(): Promise<VersionsResponse> {
-  return get<VersionsResponse>('/pnodes/stats/versions')
-}
-
-/**
- * Trigger a manual snapshot
- */
-export async function triggerSnapshot(): Promise<{ message: string; timestamp: string }> {
-  return post<{ message: string; timestamp: string }>('/pnodes/snapshot')
+// Note: History is not available in client-side mode
+export async function getPNodeHistory(): Promise<{
+  pubkey: string
+  period: string
+  observation_count: number
+  history: never[]
+  note: string
+}> {
+  return {
+    pubkey: '',
+    period: 'N/A',
+    observation_count: 0,
+    history: [],
+    note: 'History not available in client-side mode',
+  }
 }

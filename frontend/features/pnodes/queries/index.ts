@@ -1,5 +1,5 @@
 /**
- * TanStack Query hooks for pNodes - v2.0
+ * TanStack Query hooks for pNodes - v2.0 Client-Side
  */
 
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
@@ -71,16 +71,16 @@ export function usePNode(pubkey: string, enabled = true) {
 }
 
 /**
- * Get observation history for a pNode
+ * Get observation history for a pNode (not available in client-side mode)
  */
 export function usePNodeHistory(
   pubkey: string,
-  params?: HistoryQueryParams,
+  _params?: HistoryQueryParams,
   enabled = true
 ) {
   return useQuery({
-    queryKey: pnodesKeys.history(pubkey, params),
-    queryFn: () => pnodesApi.getPNodeHistory(pubkey, params),
+    queryKey: pnodesKeys.history(pubkey, _params),
+    queryFn: () => pnodesApi.getPNodeHistory(),
     enabled: enabled && !!pubkey,
     staleTime: 60000,
   })
@@ -98,7 +98,7 @@ export function useVersions() {
 }
 
 /**
- * Trigger a manual snapshot
+ * Trigger a manual refresh (clears cache)
  */
 export function useTriggerSnapshot() {
   const queryClient = useQueryClient()
@@ -106,6 +106,7 @@ export function useTriggerSnapshot() {
   return useMutation({
     mutationFn: () => pnodesApi.triggerSnapshot(),
     onSuccess: () => {
+      pnodesApi.clearCache()
       queryClient.invalidateQueries({ queryKey: pnodesKeys.all })
     },
   })

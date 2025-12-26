@@ -71,7 +71,7 @@ export function StatsPage() {
             <p className="text-sm text-white/50">Storage Committed</p>
           </div>
           <p className="text-3xl font-bold text-white">
-            {networkStatsLoading ? '...' : networkStats?.storage?.total_committed_formatted || '0'}
+            {networkStatsLoading ? '...' : networkStats?.total_storage_committed_formatted || '0'}
           </p>
         </GlassCard>
         
