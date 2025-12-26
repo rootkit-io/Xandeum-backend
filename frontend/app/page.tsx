@@ -56,7 +56,7 @@ export default function Home() {
     <main className="fixed inset-0 w-screen h-screen overflow-hidden">
       {/* 3D Background */}
       <div className="absolute inset-0 z-0">
-        <SplineScene scene="https://prod.spline.design/nL7L4eHcUTwM5nst/scene.splinecode" />
+        <SplineScene scene="https://prod.spline.design/hLq5mPKfN0BOnd0r/scene.splinecode" />
       </div>
       
       <Suspense fallback={<div className="flex items-center justify-center h-screen text-white">Loading...</div>}>
