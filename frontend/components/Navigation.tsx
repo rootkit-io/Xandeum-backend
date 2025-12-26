@@ -22,9 +22,26 @@ export function Navigation({ currentPage, onPageChange }: NavigationProps) {
       initial={{ opacity: 0, y: -12 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.4, ease: [0.4, 0, 0.2, 1] }}
-      className="fixed top-4 left-1/2 transform -translate-x-1/2 z-50"
+      className="fixed top-4 left-0 right-0 z-50 px-4"
     >
-      <div className="glass-strong rounded-2xl p-1.5 flex gap-1">
+      <div className="max-w-7xl mx-auto flex items-center justify-between">
+        {/* Logo/Title */}
+        <motion.div 
+          initial={{ opacity: 0, x: -20 }}
+          animate={{ opacity: 1, x: 0 }}
+          transition={{ delay: 0.1 }}
+          className="flex items-center gap-2"
+        >
+          <span className="text-2xl font-bold bg-gradient-to-r from-purple-400 via-pink-500 to-orange-400 bg-clip-text text-transparent">
+            XANDEUM
+          </span>
+          <span className="text-white/60 text-sm font-medium hidden sm:inline">
+            Analytics
+          </span>
+        </motion.div>
+
+        {/* Navigation Tabs */}
+        <div className="glass-strong rounded-2xl p-1.5 flex gap-1">
         {pages.map((page, index) => (
           <motion.button
             key={page.id}
@@ -52,6 +69,7 @@ export function Navigation({ currentPage, onPageChange }: NavigationProps) {
             </span>
           </motion.button>
         ))}
+        </div>
       </div>
     </motion.nav>
   )
