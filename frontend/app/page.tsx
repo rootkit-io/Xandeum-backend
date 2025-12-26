@@ -4,6 +4,7 @@ import { useSearchParams, useRouter } from 'next/navigation'
 import { useCallback, Suspense } from 'react'
 import SplineScene from '@/components/SplineScene'
 import { Navigation } from '@/components/Navigation'
+import { AiChat } from '@/components/AiChat'
 import { LeaderboardPage } from '@/features/leaderboard'
 import { PNodesPage } from '@/features/pnodes'
 import { StatsPage } from '@/features/stats'
@@ -62,6 +63,9 @@ export default function Home() {
       <Suspense fallback={<div className="flex items-center justify-center h-screen text-white">Loading...</div>}>
         <HomeContent />
       </Suspense>
+      
+      {/* AI Chat Assistant */}
+      <AiChat />
     </main>
   )
 }

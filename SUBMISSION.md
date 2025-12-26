@@ -59,6 +59,13 @@ This platform provides comprehensive monitoring and analytics for Xandeum pNodes
 - Stores historical data for trend analysis
 - Tracks node appearances over time
 
+### 🤖 AI Assistant (NEW!)
+- Powered by Llama 3.3 70B via Groq (FREE)
+- Ask questions about pNodes, staking, network health
+- Get personalized staking recommendations
+- Natural language search for nodes
+- Context-aware responses using live data
+
 ---
 
 ## 🛠 Tech Stack
@@ -71,6 +78,8 @@ This platform provides comprehensive monitoring and analytics for Xandeum pNodes
 | TailwindCSS | Styling |
 | Framer Motion | Animations |
 | React Query | Data fetching & caching |
+| Vercel AI SDK | AI chat streaming |
+| Groq (Llama 3.3) | FREE AI inference |
 | React Icons | Icon library |
 
 ### Backend
@@ -218,6 +227,9 @@ SEED_NODES=192.190.136.36,45.151.122.71,173.212.207.32
 **Frontend (.env.local)**
 ```env
 NEXT_PUBLIC_API_URL=http://65.20.107.231:3000
+
+# AI Assistant (FREE - get key at https://console.groq.com/keys)
+GROQ_API_KEY=gsk_...
 ```
 
 ---
@@ -255,7 +267,7 @@ NEXT_PUBLIC_API_URL=http://65.20.107.231:3000
 - [ ] Performance trend charts over time
 - [ ] Node comparison tool
 - [ ] Email/webhook alerts for node status changes
-- [ ] Staking recommendations based on performance
+- [x] ~~Staking recommendations based on performance~~ ✅ (AI Assistant)
 
 ---
 

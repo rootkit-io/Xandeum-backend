@@ -52,7 +52,23 @@ bun start
 
 ## Environment Variables
 
-Copy `.env.example` to `.env.local` and fill in your environment variables.
+Copy `.env.example` to `.env.local` and fill in your environment variables:
+
+```env
+# Backend API URL
+NEXT_PUBLIC_API_URL=http://localhost:3000
+
+# AI Assistant - Groq (FREE)
+# Get your API key at: https://console.groq.com/keys
+GROQ_API_KEY=gsk_your_api_key_here
+```
+
+### Getting a Groq API Key (FREE)
+
+1. Go to https://console.groq.com/keys
+2. Sign up for a free account
+3. Create a new API key
+4. Add it to your `.env.local` file
 
 ## Commit Convention
 
