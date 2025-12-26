@@ -1,69 +1,52 @@
 /**
- * Export API functions
+ * Export API client - v2.0
  */
 
-import { get } from './client'
+import { env } from '../env'
 import type { ExportQueryParams } from '@/types/api'
 
+const API_BASE = `${env.apiUrl}${env.apiPrefix}`
+
 /**
- * Export all pNodes
+ * Get export URL for pNodes
  */
-export async function exportPNodes(
-  params?: ExportQueryParams
-): Promise<{
-  exportedAt: string
-  count: number
-  data: any[]
-}> {
-  return get('/export/pnodes', params)
+export function getExportPNodesUrl(params?: ExportQueryParams): string {
+  const searchParams = new URLSearchParams()
+  if (params?.format) searchParams.append('format', params.format)
+  if (params?.limit) searchParams.append('limit', String(params.limit))
+  const query = searchParams.toString()
+  return `${API_BASE}/export/pnodes${query ? `?${query}` : ''}`
 }
 
 /**
- * Export credits leaderboard
+ * Get export URL for ranking
  */
-export async function exportLeaderboard(
-  params?: ExportQueryParams
-): Promise<any> {
-  return get('/export/leaderboard', params)
+export function getExportRankingUrl(params?: ExportQueryParams): string {
+  const searchParams = new URLSearchParams()
+  if (params?.format) searchParams.append('format', params.format)
+  if (params?.limit) searchParams.append('limit', String(params.limit))
+  const query = searchParams.toString()
+  return `${API_BASE}/export/ranking${query ? `?${query}` : ''}`
 }
 
 /**
- * Export stats for a specific pNode
+ * Get export URL for snapshots
  */
-export async function exportPNodeStats(
-  id: string,
-  params?: ExportQueryParams
-): Promise<any> {
-  return get(`/export/pnodes/${id}/stats`, params)
+export function getExportSnapshotsUrl(params?: ExportQueryParams): string {
+  const searchParams = new URLSearchParams()
+  if (params?.format) searchParams.append('format', params.format)
+  if (params?.period) searchParams.append('period', params.period)
+  const query = searchParams.toString()
+  return `${API_BASE}/export/snapshots${query ? `?${query}` : ''}`
 }
 
 /**
- * Export credits history for a pNode
+ * Get export URL for pNode history
  */
-export async function exportPNodeCredits(
-  id: string,
-  params?: ExportQueryParams
-): Promise<any> {
-  return get(`/export/pnodes/${id}/credits`, params)
+export function getExportPNodeHistoryUrl(pubkey: string, params?: ExportQueryParams): string {
+  const searchParams = new URLSearchParams()
+  if (params?.format) searchParams.append('format', params.format)
+  if (params?.period) searchParams.append('period', params.period)
+  const query = searchParams.toString()
+  return `${API_BASE}/export/pnodes/${encodeURIComponent(pubkey)}/history${query ? `?${query}` : ''}`
 }
-
-/**
- * Export network summary statistics
- */
-export async function exportNetworkSummary(
-  params?: { format?: 'json' | 'csv' }
-): Promise<{
-  exportedAt: string
-  network: {
-    totalPNodes: number
-    onlinePNodes: number
-    offlinePNodes: number
-    totalCredits: number
-    averageCredits: number
-    averageUptime: number
-    uniqueVersions: number
-  }
-}> {
-  return get('/export/network-summary', params)
-}
-

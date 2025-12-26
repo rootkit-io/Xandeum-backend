@@ -1,6 +1,5 @@
 import { FastifyPluginAsync } from 'fastify';
 import { WebSocket } from 'ws';
-import { alertService } from '../services/alert.service.js';
 
 // Store all connected clients
 const clients = new Set<WebSocket>();
@@ -59,7 +58,7 @@ export const websocketHandler: FastifyPluginAsync = async (app) => {
     sendToClient(socket, {
       type: 'connected',
       data: {
-        message: 'Connected to Xandeum pNode Analytics',
+        message: 'Connected to Xandeum pNode Analytics v2.0',
         timestamp: new Date().toISOString(),
         clientCount: clients.size,
       },
@@ -104,21 +103,6 @@ export const websocketHandler: FastifyPluginAsync = async (app) => {
       clients.delete(socket);
     });
   });
-
-  // Subscribe to alert notifications and forward to WebSocket clients
-  alertService.subscribe((notification) => {
-    broadcastToAll({
-      type: 'alert_triggered',
-      data: {
-        alertId: notification.alertId,
-        pnodeId: notification.pnodeId,
-        pnodePubkey: notification.pnode.pubkey,
-        message: notification.message,
-        currentValue: notification.currentValue,
-        triggeredAt: notification.triggeredAt,
-      },
-    });
-  });
 };
 
 /**
@@ -134,7 +118,6 @@ function handleClientMessage(client: WebSocket, message: WSClientMessage) {
       break;
 
     case 'subscribe':
-      // Future: implement channel subscriptions for specific pNodes
       sendToClient(client, {
         type: 'subscribed',
         data: { channel: message.channel ?? 'all' },
@@ -176,4 +159,3 @@ export function closeAllConnections() {
   }
   clients.clear();
 }
-

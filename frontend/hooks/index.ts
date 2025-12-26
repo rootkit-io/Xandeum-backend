@@ -1,5 +1,5 @@
 /**
- * Centralized exports for all hooks
+ * Centralized exports for all hooks - v2.0
  */
 
 // pNodes hooks
@@ -7,9 +7,6 @@ export * from './usePNodes'
 
 // Statistics hooks
 export * from './useStats'
-
-// Alerts hooks
-export * from './useAlerts'
 
 // Leaderboard hooks
 export * from './useLeaderboard'
@@ -19,4 +16,3 @@ export * from './useWebSocket'
 
 // Toast hook
 export * from './useToast'
-

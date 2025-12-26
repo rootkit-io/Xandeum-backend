@@ -1,6 +1,5 @@
 /**
- * pNodes API functions
- * Moved to features/pnodes structure
+ * pNodes API functions - v2.0
  */
 
 import { get, post } from '@/lib/api/client'
@@ -8,85 +7,62 @@ import type {
   PNode,
   PNodesQueryParams,
   PNodesResponse,
-  PNodeStatsResponse,
-  PNodeEventsResponse,
+  SearchResponse,
+  RankingResponse,
+  RankingQueryParams,
+  PNodeHistoryResponse,
+  HistoryQueryParams,
+  VersionsResponse,
 } from '@/types/api'
 
 /**
  * Get all pNodes with filtering and pagination
  */
-export async function getPNodes(
-  params?: PNodesQueryParams
-): Promise<PNodesResponse> {
+export async function getPNodes(params?: PNodesQueryParams): Promise<PNodesResponse> {
   return get<PNodesResponse>('/pnodes', params)
 }
 
 /**
- * Get unique pNode versions
+ * Search pNodes by pubkey
  */
-export async function getPNodeVersions(): Promise<{ versions: string[] }> {
-  return get<{ versions: string[] }>('/pnodes/versions')
+export async function searchPNodes(query: string): Promise<SearchResponse> {
+  return get<SearchResponse>(`/pnodes/search/${encodeURIComponent(query)}`)
 }
 
 /**
- * Get pNode status distribution
+ * Get pNode ranking by storage
  */
-export async function getPNodeStatusDistribution(): Promise<{
-  distribution: {
-    online: number
-    offline: number
-    unknown: number
-  }
-}> {
-  return get('/pnodes/status-distribution')
+export async function getRanking(params?: RankingQueryParams): Promise<RankingResponse> {
+  return get<RankingResponse>('/pnodes/ranking', params)
 }
 
 /**
- * Get a specific pNode by ID
+ * Get a specific pNode by pubkey
  */
-export async function getPNode(id: string): Promise<PNode> {
-  return get<PNode>(`/pnodes/${id}`)
+export async function getPNode(pubkey: string): Promise<PNode> {
+  return get<PNode>(`/pnodes/${encodeURIComponent(pubkey)}`)
 }
 
 /**
- * Get historical stats for a pNode
+ * Get observation history for a pNode
  */
-export async function getPNodeStats(
-  id: string,
-  params?: { from?: string; to?: string; limit?: number }
-): Promise<PNodeStatsResponse> {
-  return get<PNodeStatsResponse>(`/pnodes/${id}/stats`, params)
+export async function getPNodeHistory(
+  pubkey: string,
+  params?: HistoryQueryParams
+): Promise<PNodeHistoryResponse> {
+  return get<PNodeHistoryResponse>(`/pnodes/${encodeURIComponent(pubkey)}/history`, params)
 }
 
 /**
- * Get events for a pNode
+ * Get version distribution
  */
-export async function getPNodeEvents(
-  id: string,
-  params?: { limit?: number }
-): Promise<PNodeEventsResponse> {
-  return get<PNodeEventsResponse>(`/pnodes/${id}/events`, params)
+export async function getVersions(): Promise<VersionsResponse> {
+  return get<VersionsResponse>('/pnodes/stats/versions')
 }
 
 /**
- * Trigger pNode discovery
+ * Trigger a manual snapshot
  */
-export async function discoverPNodes(): Promise<{
-  message: string
-  discovered: number
-  updated: number
-}> {
-  return post('/pnodes/discover')
+export async function triggerSnapshot(): Promise<{ message: string; timestamp: string }> {
+  return post<{ message: string; timestamp: string }>('/pnodes/snapshot')
 }
-
-/**
- * Manually poll a specific pNode
- */
-export async function pollPNode(id: string): Promise<{
-  message: string
-  success: boolean
-}> {
-  return post(`/pnodes/${id}/poll`)
-}
-
-

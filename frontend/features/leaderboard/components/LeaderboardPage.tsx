@@ -1,62 +1,48 @@
 'use client'
 
-import { useState, useCallback } from 'react'
-import { useSearchParams, useRouter } from 'next/navigation'
+import { useState } from 'react'
 import { motion } from 'framer-motion'
-import {
-  useLeaderboard,
-  useLeaderboardStats,
-  useMovers,
-  useCreditsHistory,
-  useSyncCredits,
-} from '../queries'
-import {
-  StatsOverview,
-  LeaderboardTable,
-  MoversCard,
-  Leaderboard3D,
-  CreditsChart,
-  GlassCard,
-} from './'
-import { FaSync } from 'react-icons/fa'
+import { useQuery } from '@tanstack/react-query'
+import * as leaderboardApi from '../apis'
+import { GlassCard } from './GlassCard'
+import { FaDatabase, FaServer, FaMedal, FaGlobe, FaLock } from 'react-icons/fa'
+import type { PNode } from '@/types/api'
 
 export function LeaderboardPage() {
-  const searchParams = useSearchParams()
-  const router = useRouter()
+  const [sortBy, setSortBy] = useState<'storage_committed' | 'uptime' | 'observation_count'>('storage_committed')
   
-  const pageParam = searchParams.get('page')
-  const page = pageParam ? Math.max(0, parseInt(pageParam, 10) - 1) : 0
-  const limit = 50
-
-  const setPage = useCallback((newPage: number | ((prev: number) => number)) => {
-    const nextPage = typeof newPage === 'function' ? newPage(page) : newPage
-    const params = new URLSearchParams(searchParams.toString())
-    params.set('page', String(nextPage + 1))
-    router.push(`?${params.toString()}`, { scroll: false })
-  }, [page, searchParams, router])
-
-  const [selectedPNode, setSelectedPNode] = useState<string | null>(null)
-
-  const { data: leaderboardData, isLoading: leaderboardLoading } = useLeaderboard({
-    limit,
-    offset: page * limit,
+  const { data: rankingData, isLoading: rankingLoading } = useQuery({
+    queryKey: ['ranking', sortBy],
+    queryFn: () => leaderboardApi.getRanking({ sort: sortBy, limit: 50 }),
+    staleTime: 60000,
   })
 
-  const { data: statsData, isLoading: statsLoading } = useLeaderboardStats()
-  const { data: moversData, isLoading: moversLoading } = useMovers({ limit: 10 })
-  const { data: creditsHistory, isLoading: historyLoading } = useCreditsHistory(
-    selectedPNode || '',
-    undefined,
-    !!selectedPNode
-  )
+  const { data: statsData } = useQuery({
+    queryKey: ['leaderboard-stats'],
+    queryFn: () => leaderboardApi.getNetworkStats(),
+    staleTime: 30000,
+  })
 
-  const syncMutation = useSyncCredits()
-
-  const handleSync = () => {
-    syncMutation.mutate()
+  const formatStorage = (bytes: number | null) => {
+    if (!bytes) return '0 GB'
+    const gb = bytes / 1e9
+    if (gb >= 1000) return `${(gb / 1000).toFixed(1)} TB`
+    return `${gb.toFixed(0)} GB`
   }
 
-  const totalPages = leaderboardData ? Math.ceil(leaderboardData.total / limit) : 0
+  const getRankIcon = (rank: number) => {
+    if (rank === 1) return '🥇'
+    if (rank === 2) return '🥈'
+    if (rank === 3) return '🥉'
+    return `#${rank}`
+  }
+
+  const getRankColor = (rank: number) => {
+    if (rank === 1) return 'from-yellow-500/20 to-yellow-600/10 border-yellow-500/30'
+    if (rank === 2) return 'from-gray-400/20 to-gray-500/10 border-gray-400/30'
+    if (rank === 3) return 'from-amber-600/20 to-amber-700/10 border-amber-600/30'
+    return ''
+  }
 
   return (
     <div className="min-h-screen p-4 md:p-6 lg:p-8 space-y-6">
@@ -68,102 +54,187 @@ export function LeaderboardPage() {
         className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4"
       >
         <div>
-          <h1 className="text-2xl md:text-3xl font-semibold text-white">Leaderboard</h1>
+          <h1 className="text-2xl md:text-3xl font-semibold text-white flex items-center gap-2">
+            <FaMedal className="text-yellow-400" />
+            Storage Ranking
+          </h1>
           <p className="text-white/50 text-sm mt-1">
-            Track credits, rankings, and performance metrics
+            pNodes ranked by storage committed to the network
           </p>
         </div>
-        <button
-          onClick={handleSync}
-          disabled={syncMutation.isPending}
-          className="glass-strong px-5 py-2.5 rounded-xl flex items-center gap-2 text-white text-sm font-medium transition-all duration-200 hover:bg-white/10 disabled:opacity-50 disabled:cursor-not-allowed"
-        >
-          <FaSync
-            className={`w-4 h-4 ${syncMutation.isPending ? 'animate-spin' : ''}`}
-          />
-          Sync Credits
-        </button>
       </motion.div>
 
       {/* Stats Overview */}
-      <StatsOverview stats={statsData} isLoading={statsLoading} />
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+        <GlassCard className="p-4 text-center">
+          <FaServer className="w-6 h-6 text-blue-400 mx-auto mb-2" />
+          <p className="text-2xl font-bold text-white">{statsData?.total_pnodes || 0}</p>
+          <p className="text-xs text-white/50">Total pNodes</p>
+        </GlassCard>
+        <GlassCard className="p-4 text-center">
+          <FaDatabase className="w-6 h-6 text-purple-400 mx-auto mb-2" />
+          <p className="text-2xl font-bold text-white">
+            {statsData?.storage?.total_committed_formatted || '0'}
+          </p>
+          <p className="text-xs text-white/50">Total Committed</p>
+        </GlassCard>
+        <GlassCard className="p-4 text-center">
+          <FaGlobe className="w-6 h-6 text-green-400 mx-auto mb-2" />
+          <p className="text-2xl font-bold text-white">{statsData?.public_pnodes || 0}</p>
+          <p className="text-xs text-white/50">Public pNodes</p>
+        </GlassCard>
+        <GlassCard className="p-4 text-center">
+          <FaLock className="w-6 h-6 text-yellow-400 mx-auto mb-2" />
+          <p className="text-2xl font-bold text-white">{statsData?.private_pnodes || 0}</p>
+          <p className="text-xs text-white/50">Private pNodes</p>
+        </GlassCard>
+      </div>
+
+      {/* Sort Options */}
+      <div className="flex gap-2">
+        {[
+          { key: 'storage_committed', label: 'Storage' },
+          { key: 'uptime', label: 'Uptime' },
+          { key: 'observation_count', label: 'Observations' },
+        ].map(({ key, label }) => (
+          <button
+            key={key}
+            onClick={() => setSortBy(key as typeof sortBy)}
+            className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
+              sortBy === key
+                ? 'glass-strong text-white'
+                : 'glass text-white/60 hover:text-white'
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
 
       {/* Top 3 Podium */}
-      {leaderboardData && leaderboardData.data && leaderboardData.data.length > 0 && page === 0 && (
-        <Leaderboard3D
-          topEntries={leaderboardData.data}
-          isLoading={leaderboardLoading}
-        />
+      {rankingData?.ranking && rankingData.ranking.length >= 3 && (
+        <div className="grid grid-cols-3 gap-4">
+          {/* 2nd Place */}
+          <motion.div
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: 0.1 }}
+          >
+            <GlassCard className={`p-6 text-center bg-gradient-to-br ${getRankColor(2)} border`}>
+              <div className="text-4xl mb-2">🥈</div>
+              <p className="font-mono text-sm text-white/80 mb-1">
+                {rankingData.ranking[1]?.pubkey.slice(0, 8)}...
+              </p>
+              <p className="text-2xl font-bold text-white">
+                {formatStorage(rankingData.ranking[1]?.storage_committed)}
+              </p>
+            </GlassCard>
+          </motion.div>
+
+          {/* 1st Place */}
+          <motion.div
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: 0 }}
+            className="transform scale-110"
+          >
+            <GlassCard className={`p-6 text-center bg-gradient-to-br ${getRankColor(1)} border`}>
+              <div className="text-5xl mb-2">🥇</div>
+              <p className="font-mono text-sm text-white/80 mb-1">
+                {rankingData.ranking[0]?.pubkey.slice(0, 8)}...
+              </p>
+              <p className="text-3xl font-bold text-white">
+                {formatStorage(rankingData.ranking[0]?.storage_committed)}
+              </p>
+            </GlassCard>
+          </motion.div>
+
+          {/* 3rd Place */}
+          <motion.div
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: 0.2 }}
+          >
+            <GlassCard className={`p-6 text-center bg-gradient-to-br ${getRankColor(3)} border`}>
+              <div className="text-4xl mb-2">🥉</div>
+              <p className="font-mono text-sm text-white/80 mb-1">
+                {rankingData.ranking[2]?.pubkey.slice(0, 8)}...
+              </p>
+              <p className="text-2xl font-bold text-white">
+                {formatStorage(rankingData.ranking[2]?.storage_committed)}
+              </p>
+            </GlassCard>
+          </motion.div>
+        </div>
       )}
 
-      {/* Main Content Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Leaderboard Table */}
-        <div className="lg:col-span-2 space-y-4">
-          <LeaderboardTable
-            data={leaderboardData?.data || []}
-            isLoading={leaderboardLoading}
-            onSelect={(entry) => setSelectedPNode(entry.id)}
-            selectedId={selectedPNode}
-          />
-
-          {/* Pagination */}
-          {leaderboardData && leaderboardData.total > 0 && (
-            <div className="flex items-center justify-between">
-              <button
-                onClick={() => setPage((p) => Math.max(0, p - 1))}
-                disabled={page === 0}
-                className="glass px-4 py-2 rounded-lg text-sm text-white/80 disabled:opacity-30 disabled:cursor-not-allowed transition-opacity hover:text-white"
-              >
-                ← Previous
-              </button>
-              
-              <div className="text-sm text-white/60">
-                <span className="text-white font-medium">{page + 1}</span>
-                <span className="mx-1">/</span>
-                <span>{totalPages}</span>
-              </div>
-              
-              <button
-                onClick={() => setPage((p) => p + 1)}
-                disabled={!leaderboardData.hasMore}
-                className="glass px-4 py-2 rounded-lg text-sm text-white/80 disabled:opacity-30 disabled:cursor-not-allowed transition-opacity hover:text-white"
-              >
-                Next →
-              </button>
-            </div>
-          )}
-        </div>
-
-        {/* Sidebar */}
-        <div className="space-y-6">
-          {/* Movers */}
-          <MoversCard
-            gainers={moversData?.gainers || []}
-            losers={moversData?.losers || []}
-            isLoading={moversLoading}
-          />
-
-          {/* Credits History Chart */}
-          {selectedPNode && creditsHistory && (
-            <CreditsChart
-              data={creditsHistory.history}
-              currentCredits={creditsHistory.currentCredits}
-              isLoading={historyLoading}
-            />
-          )}
-
-          {!selectedPNode && (
-            <GlassCard>
-              <div className="text-center py-6">
-                <p className="text-white/40 text-sm">
-                  Select a pNode to view credits history
-                </p>
-              </div>
-            </GlassCard>
-          )}
-        </div>
-      </div>
+      {/* Full Ranking Table */}
+      <GlassCard>
+        {rankingLoading ? (
+          <div className="flex items-center justify-center h-64">
+            <div className="animate-spin rounded-full h-12 w-12 border-t-2 border-b-2 border-white"></div>
+          </div>
+        ) : rankingData?.ranking && rankingData.ranking.length > 0 ? (
+          <div className="overflow-x-auto">
+            <table className="w-full">
+              <thead>
+                <tr className="text-white/50 text-left text-sm border-b border-white/10">
+                  <th className="pb-3 pr-4">Rank</th>
+                  <th className="pb-3 pr-4">Pubkey</th>
+                  <th className="pb-3 pr-4">Storage</th>
+                  <th className="pb-3 pr-4">Uptime</th>
+                  <th className="pb-3 pr-4">Version</th>
+                  <th className="pb-3">Public</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rankingData.ranking.map((node, index) => (
+                  <motion.tr
+                    key={node.pubkey}
+                    initial={{ opacity: 0, x: -20 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    transition={{ delay: index * 0.02 }}
+                    className="border-b border-white/5 hover:bg-white/5 transition-colors"
+                  >
+                    <td className="py-3 pr-4">
+                      <span className="font-medium text-white">
+                        {getRankIcon(node.rank || index + 1)}
+                      </span>
+                    </td>
+                    <td className="py-3 pr-4">
+                      <span className="font-mono text-white/80">
+                        {node.pubkey.slice(0, 12)}...{node.pubkey.slice(-6)}
+                      </span>
+                    </td>
+                    <td className="py-3 pr-4">
+                      <span className="font-semibold text-white">
+                        {formatStorage(node.storage_committed)}
+                      </span>
+                    </td>
+                    <td className="py-3 pr-4 text-white/70">
+                      {node.uptime_days?.toFixed(1) || 0} days
+                    </td>
+                    <td className="py-3 pr-4 text-white/70 font-mono text-sm">
+                      {node.version || '—'}
+                    </td>
+                    <td className="py-3">
+                      {node.is_public ? (
+                        <FaGlobe className="w-4 h-4 text-green-400" />
+                      ) : (
+                        <FaLock className="w-4 h-4 text-yellow-400" />
+                      )}
+                    </td>
+                  </motion.tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <div className="text-center py-12">
+            <p className="text-white/60">No ranking data available</p>
+          </div>
+        )}
+      </GlassCard>
     </div>
   )
 }

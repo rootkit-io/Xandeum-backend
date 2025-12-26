@@ -1,21 +1,19 @@
 'use client'
 
-import { useCallback } from 'react'
+import { useCallback, useState } from 'react'
 import { useSearchParams, useRouter } from 'next/navigation'
 import { motion } from 'framer-motion'
 import {
   usePNodes,
-  usePNodeStatusDistribution,
   usePNode,
-  usePNodeStats,
-  useDiscoverPNodes,
+  usePNodeHistory,
+  useTriggerSnapshot,
+  useVersions,
 } from '../queries'
 import { PNodeGrid } from './PNodeGrid'
-import { StatusDistributionChart } from './StatusDistributionChart'
 import { PNodeDetails } from './PNodeDetails'
 import { GlassCard } from '@/features/leaderboard/components/GlassCard'
-import { FaSearch, FaSync, FaChevronLeft } from 'react-icons/fa'
-import type { PNodeStatus } from '@/types/api'
+import { FaSearch, FaSync, FaChevronLeft, FaDatabase } from 'react-icons/fa'
 
 export function PNodesPage() {
   const searchParams = useSearchParams()
@@ -24,7 +22,7 @@ export function PNodesPage() {
   const pageParam = searchParams.get('page')
   const page = pageParam ? Math.max(0, parseInt(pageParam, 10) - 1) : 0
   const search = searchParams.get('search') || ''
-  const statusFilter = (searchParams.get('status') as PNodeStatus | 'all') || 'all'
+  const versionFilter = searchParams.get('version') || 'all'
   const selectedPNode = searchParams.get('pnode') || null
   const limit = 20
 
@@ -49,38 +47,42 @@ export function PNodesPage() {
     updateParams({ search: value || null, page: null })
   }, [updateParams])
 
-  const setStatusFilter = useCallback((value: PNodeStatus | 'all') => {
-    updateParams({ status: value === 'all' ? null : value, page: null })
+  const setVersionFilter = useCallback((value: string) => {
+    updateParams({ version: value === 'all' ? null : value, page: null })
   }, [updateParams])
 
-  const setSelectedPNode = useCallback((id: string | null) => {
-    updateParams({ pnode: id })
+  const setSelectedPNode = useCallback((pubkey: string | null) => {
+    updateParams({ pnode: pubkey })
   }, [updateParams])
 
   const { data: pnodesData, isLoading: pnodesLoading } = usePNodes({
     search: search || undefined,
-    status: statusFilter !== 'all' ? statusFilter : undefined,
+    version: versionFilter !== 'all' ? versionFilter : undefined,
     limit,
     offset: page * limit,
+    sort: 'storage_committed',
+    order: 'desc',
   })
 
-  const { data: statusDistribution, isLoading: statusLoading } =
-    usePNodeStatusDistribution()
-
+  const { data: versionsData } = useVersions()
   const { data: selectedPNodeData } = usePNode(selectedPNode || '', !!selectedPNode)
-  const { data: selectedPNodeStats } = usePNodeStats(
+  const { data: selectedPNodeHistory } = usePNodeHistory(
     selectedPNode || '',
-    undefined,
+    { period: '7d' },
     !!selectedPNode
   )
 
-  const discoverMutation = useDiscoverPNodes()
+  const snapshotMutation = useTriggerSnapshot()
 
-  const handleDiscover = () => {
-    discoverMutation.mutate()
+  const handleSnapshot = () => {
+    snapshotMutation.mutate()
   }
 
-  const totalPages = pnodesData ? Math.ceil(pnodesData.total / limit) : 0
+  const totalPages = pnodesData ? Math.ceil(pnodesData.pagination.total / limit) : 0
+
+  // Stats summary from current data
+  const totalPNodes = pnodesData?.pagination.total || 0
+  const publicCount = pnodesData?.data.filter(p => p.is_public).length || 0
 
   if (selectedPNode && selectedPNodeData) {
     return (
@@ -94,8 +96,8 @@ export function PNodesPage() {
         </button>
         <PNodeDetails
           pnode={selectedPNodeData}
-          stats={selectedPNodeStats?.stats}
-          isLoading={!selectedPNodeStats}
+          history={selectedPNodeHistory?.history}
+          isLoading={!selectedPNodeHistory}
         />
       </div>
     )
@@ -112,25 +114,45 @@ export function PNodesPage() {
       >
         <div>
           <h1 className="text-2xl md:text-3xl font-semibold text-white">pNodes</h1>
-          <p className="text-white/50 text-sm mt-1">Discover and monitor network nodes</p>
+          <p className="text-white/50 text-sm mt-1">
+            {totalPNodes} nodes • {publicCount} public
+          </p>
         </div>
         <button
-          onClick={handleDiscover}
-          disabled={discoverMutation.isPending}
+          onClick={handleSnapshot}
+          disabled={snapshotMutation.isPending}
           className="glass-strong px-5 py-2.5 rounded-xl flex items-center gap-2 text-white text-sm font-medium transition-all duration-200 hover:bg-white/10 disabled:opacity-50 disabled:cursor-not-allowed"
         >
           <FaSync
-            className={`w-4 h-4 ${discoverMutation.isPending ? 'animate-spin' : ''}`}
+            className={`w-4 h-4 ${snapshotMutation.isPending ? 'animate-spin' : ''}`}
           />
-          Discover pNodes
+          Take Snapshot
         </button>
       </motion.div>
 
-      {/* Status Distribution */}
-      <StatusDistributionChart
-        distribution={statusDistribution?.distribution}
-        isLoading={statusLoading}
-      />
+      {/* Quick Stats */}
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+        <GlassCard className="p-4 text-center">
+          <div className="text-2xl font-bold text-white">{totalPNodes}</div>
+          <div className="text-xs text-white/50">Total pNodes</div>
+        </GlassCard>
+        <GlassCard className="p-4 text-center">
+          <div className="text-2xl font-bold text-emerald-400">{publicCount}</div>
+          <div className="text-xs text-white/50">Public</div>
+        </GlassCard>
+        <GlassCard className="p-4 text-center">
+          <div className="text-2xl font-bold text-blue-400">
+            {versionsData?.versions[0]?.version || '-'}
+          </div>
+          <div className="text-xs text-white/50">Latest Version</div>
+        </GlassCard>
+        <GlassCard className="p-4 text-center">
+          <div className="text-2xl font-bold text-purple-400">
+            <FaDatabase className="inline w-5 h-5" />
+          </div>
+          <div className="text-xs text-white/50">Raw pRPC Data</div>
+        </GlassCard>
+      </div>
 
       {/* Filters */}
       <GlassCard className="p-4">
@@ -139,21 +161,23 @@ export function PNodesPage() {
             <FaSearch className="absolute left-3 top-1/2 transform -translate-y-1/2 text-white/40 w-4 h-4" />
             <input
               type="text"
-              placeholder="Search by pubkey or IP..."
+              placeholder="Search by pubkey..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               className="w-full pl-10 pr-4 py-2.5 glass-input rounded-lg text-sm text-white placeholder-white/40"
             />
           </div>
           <select
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value as PNodeStatus | 'all')}
+            value={versionFilter}
+            onChange={(e) => setVersionFilter(e.target.value)}
             className="px-4 py-2.5 glass-input rounded-lg text-sm text-white min-w-[140px]"
           >
-            <option value="all">All Status</option>
-            <option value="online">Online</option>
-            <option value="offline">Offline</option>
-            <option value="unknown">Unknown</option>
+            <option value="all">All Versions</option>
+            {versionsData?.versions.map((v) => (
+              <option key={v.version} value={v.version}>
+                {v.version} ({v.count})
+              </option>
+            ))}
           </select>
         </div>
       </GlassCard>
@@ -161,12 +185,12 @@ export function PNodesPage() {
       {/* pNodes Grid */}
       <PNodeGrid
         pnodes={pnodesData?.data || []}
-        onSelect={(pnode) => setSelectedPNode(pnode.id)}
+        onSelect={(pnode) => setSelectedPNode(pnode.pubkey)}
         isLoading={pnodesLoading}
       />
 
       {/* Pagination */}
-      {pnodesData && pnodesData.total > 0 && (
+      {pnodesData && pnodesData.pagination.total > 0 && (
         <div className="flex items-center justify-between">
           <button
             onClick={() => setPage((p) => Math.max(0, p - 1))}
@@ -184,7 +208,7 @@ export function PNodesPage() {
           
           <button
             onClick={() => setPage((p) => p + 1)}
-            disabled={!pnodesData.hasMore}
+            disabled={!pnodesData.pagination.hasMore}
             className="glass px-4 py-2 rounded-lg text-sm text-white/80 disabled:opacity-30 disabled:cursor-not-allowed transition-opacity hover:text-white"
           >
             Next →

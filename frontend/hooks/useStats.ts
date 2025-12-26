@@ -1,25 +1,20 @@
 /**
- * TanStack Query hooks for Statistics
+ * TanStack Query hooks for Statistics - v2.0
  */
 
 import { useQuery } from '@tanstack/react-query'
 import * as statsApi from '@/lib/api/stats'
-import type { TrendsQueryParams, TopPNodesQueryParams } from '@/types/api'
+import type { PeriodQueryParams } from '@/types/api'
 
 // Query keys
 export const statsKeys = {
   all: ['stats'] as const,
   network: () => [...statsKeys.all, 'network'] as const,
-  trends: (params?: TrendsQueryParams) =>
-    [...statsKeys.all, 'trends', params] as const,
-  period: (params: { from: string; to: string }) =>
-    [...statsKeys.all, 'period', params] as const,
-  events: (params?: { limit?: number }) =>
-    [...statsKeys.all, 'events', params] as const,
-  versions: () => [...statsKeys.all, 'versions'] as const,
-  top: (params?: TopPNodesQueryParams) =>
-    [...statsKeys.all, 'top', params] as const,
-  summary: () => [...statsKeys.all, 'summary'] as const,
+  snapshots: (params?: PeriodQueryParams) => [...statsKeys.all, 'snapshots', params] as const,
+  networkSize: (params?: PeriodQueryParams) => [...statsKeys.all, 'network-size', params] as const,
+  storageTrend: (params?: PeriodQueryParams) => [...statsKeys.all, 'storage-trend', params] as const,
+  versionTrend: (params?: PeriodQueryParams) => [...statsKeys.all, 'version-trend', params] as const,
+  newNodes: (params?: PeriodQueryParams) => [...statsKeys.all, 'new-nodes', params] as const,
 }
 
 /**
@@ -29,75 +24,62 @@ export function useNetworkStats() {
   return useQuery({
     queryKey: statsKeys.network(),
     queryFn: () => statsApi.getNetworkStats(),
-    staleTime: 30000, // 30 seconds
-    refetchInterval: 30000, // Auto-refetch every 30 seconds
+    staleTime: 30000,
+    refetchInterval: 60000,
   })
 }
 
 /**
- * Get historical trends for the network
+ * Get list of snapshots
  */
-export function useTrends(params?: TrendsQueryParams) {
+export function useSnapshots(params?: PeriodQueryParams) {
   return useQuery({
-    queryKey: statsKeys.trends(params),
-    queryFn: () => statsApi.getTrends(params),
-    staleTime: 60000, // 1 minute
-  })
-}
-
-/**
- * Get aggregated stats for a custom time range
- */
-export function useStatsForPeriod(params: { from: string; to: string }) {
-  return useQuery({
-    queryKey: statsKeys.period(params),
-    queryFn: () => statsApi.getStatsForPeriod(params),
-    enabled: !!params.from && !!params.to,
+    queryKey: statsKeys.snapshots(params),
+    queryFn: () => statsApi.getSnapshots(params),
     staleTime: 60000,
   })
 }
 
 /**
- * Get recent events across all pNodes
+ * Get network size over time
  */
-export function useRecentEvents(params?: { limit?: number }) {
+export function useNetworkSize(params?: PeriodQueryParams) {
   return useQuery({
-    queryKey: statsKeys.events(params),
-    queryFn: () => statsApi.getRecentEvents(params),
-    staleTime: 30000,
+    queryKey: statsKeys.networkSize(params),
+    queryFn: () => statsApi.getNetworkSize(params),
+    staleTime: 60000,
   })
 }
 
 /**
- * Get version distribution across the network
+ * Get storage trend over time
  */
-export function useVersionDistribution() {
+export function useStorageTrend(params?: PeriodQueryParams) {
   return useQuery({
-    queryKey: statsKeys.versions(),
-    queryFn: () => statsApi.getVersionDistribution(),
-    staleTime: 5 * 60 * 1000, // 5 minutes
+    queryKey: statsKeys.storageTrend(params),
+    queryFn: () => statsApi.getStorageTrend(params),
+    staleTime: 60000,
   })
 }
 
 /**
- * Get top pNodes by a specific metric
+ * Get version trend over time
  */
-export function useTopPNodes(params?: TopPNodesQueryParams) {
+export function useVersionTrend(params?: PeriodQueryParams) {
   return useQuery({
-    queryKey: statsKeys.top(params),
-    queryFn: () => statsApi.getTopPNodes(params),
-    staleTime: 30000,
+    queryKey: statsKeys.versionTrend(params),
+    queryFn: () => statsApi.getVersionTrend(params),
+    staleTime: 60000,
   })
 }
 
 /**
- * Get comprehensive summary of network stats
+ * Get new nodes discovered
  */
-export function useStatsSummary() {
+export function useNewNodes(params?: PeriodQueryParams) {
   return useQuery({
-    queryKey: statsKeys.summary(),
-    queryFn: () => statsApi.getStatsSummary(),
-    staleTime: 30000,
+    queryKey: statsKeys.newNodes(params),
+    queryFn: () => statsApi.getNewNodes(params),
+    staleTime: 60000,
   })
 }
-

@@ -1,18 +1,17 @@
 import { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
-import { db, pnodes, pnodeStats, creditsHistory } from '../db/index.js';
-import { desc, eq, gte, lte, and, sql } from 'drizzle-orm';
+import { db } from '../db/index.js';
+import { pnodes, snapshots, pnodeObservations } from '../db/schema.js';
+import { desc, eq, gte, and } from 'drizzle-orm';
 
-// Request schemas
 const exportQuerySchema = z.object({
   format: z.enum(['json', 'csv']).default('json'),
-  from: z.string().datetime().optional(),
-  to: z.string().datetime().optional(),
   limit: z.coerce.number().min(1).max(10000).default(1000),
 });
 
-const idParamSchema = z.object({
-  id: z.string().uuid(),
+const periodQuerySchema = z.object({
+  period: z.enum(['24h', '7d', '30d', '90d']).optional().default('7d'),
+  format: z.enum(['json', 'csv']).default('json'),
 });
 
 /**
@@ -45,27 +44,29 @@ function toCSV(data: Record<string, unknown>[]): string {
 }
 
 export const exportRoutes: FastifyPluginAsync = async (app) => {
-  // GET /api/export/pnodes - Export all pNodes
+  /**
+   * GET /api/export/pnodes - Export all pNodes
+   */
   app.get('/pnodes', async (request, reply) => {
     const { format, limit } = exportQuerySchema.parse(request.query);
 
     const data = await db
       .select({
         pubkey: pnodes.pubkey,
-        ipAddress: pnodes.ipAddress,
-        port: pnodes.port,
+        address: pnodes.address,
         version: pnodes.version,
-        status: pnodes.status,
-        credits: pnodes.credits,
-        creditsRank: pnodes.creditsRank,
-        uptimePercentage: pnodes.uptimePercentage,
-        totalChecks: pnodes.totalChecks,
-        successfulChecks: pnodes.successfulChecks,
-        firstSeenAt: pnodes.firstSeenAt,
-        lastSeenAt: pnodes.lastSeenAt,
+        storage_committed: pnodes.storageCommitted,
+        storage_used: pnodes.storageUsed,
+        storage_usage_percent: pnodes.storageUsagePercent,
+        uptime_seconds: pnodes.uptimeSeconds,
+        is_public: pnodes.isPublic,
+        rpc_port: pnodes.rpcPort,
+        first_observed_at: pnodes.firstObservedAt,
+        last_observed_at: pnodes.lastObservedAt,
+        observation_count: pnodes.observationCount,
       })
       .from(pnodes)
-      .orderBy(desc(pnodes.credits))
+      .orderBy(desc(pnodes.storageCommitted))
       .limit(limit);
 
     if (format === 'csv') {
@@ -77,185 +78,153 @@ export const exportRoutes: FastifyPluginAsync = async (app) => {
     }
 
     return reply.send({
-      exportedAt: new Date().toISOString(),
+      exported_at: new Date().toISOString(),
       count: data.length,
       data,
     });
   });
 
-  // GET /api/export/leaderboard - Export credits leaderboard
-  app.get('/leaderboard', async (request, reply) => {
+  /**
+   * GET /api/export/ranking - Export ranking by storage committed
+   */
+  app.get('/ranking', async (request, reply) => {
     const { format, limit } = exportQuerySchema.parse(request.query);
 
     const data = await db
       .select({
-        rank: pnodes.creditsRank,
         pubkey: pnodes.pubkey,
-        credits: pnodes.credits,
-        uptimePercentage: pnodes.uptimePercentage,
-        status: pnodes.status,
+        storage_committed: pnodes.storageCommitted,
+        storage_used: pnodes.storageUsed,
+        uptime_seconds: pnodes.uptimeSeconds,
         version: pnodes.version,
+        is_public: pnodes.isPublic,
+        observation_count: pnodes.observationCount,
+        last_observed_at: pnodes.lastObservedAt,
       })
       .from(pnodes)
-      .where(sql`${pnodes.credits} IS NOT NULL AND ${pnodes.credits} > 0`)
-      .orderBy(desc(pnodes.credits))
+      .orderBy(desc(pnodes.storageCommitted))
       .limit(limit);
 
+    const ranked = data.map((node, index) => ({
+      rank: index + 1,
+      ...node,
+      storage_committed_gb: Math.round((node.storage_committed || 0) / 1e9),
+      uptime_days: Math.round((node.uptime_seconds || 0) / 86400 * 10) / 10,
+    }));
+
     if (format === 'csv') {
-      const csv = toCSV(data as unknown as Record<string, unknown>[]);
+      const csv = toCSV(ranked as unknown as Record<string, unknown>[]);
       return reply
         .header('Content-Type', 'text/csv')
-        .header('Content-Disposition', `attachment; filename="leaderboard_${new Date().toISOString().split('T')[0]}.csv"`)
+        .header('Content-Disposition', `attachment; filename="ranking_${new Date().toISOString().split('T')[0]}.csv"`)
         .send(csv);
     }
 
     return reply.send({
-      exportedAt: new Date().toISOString(),
-      count: data.length,
-      data,
+      exported_at: new Date().toISOString(),
+      count: ranked.length,
+      data: ranked,
     });
   });
 
-  // GET /api/export/pnodes/:id/stats - Export stats for a specific pNode
-  app.get('/pnodes/:id/stats', async (request, reply) => {
-    const { id } = idParamSchema.parse(request.params);
-    const { format, from, to, limit } = exportQuerySchema.parse(request.query);
+  /**
+   * GET /api/export/snapshots - Export snapshot history
+   */
+  app.get('/snapshots', async (request, reply) => {
+    const { period, format } = periodQuerySchema.parse(request.query);
 
-    const conditions = [eq(pnodeStats.pnodeId, id)];
-    if (from) {
-      conditions.push(gte(pnodeStats.recordedAt, new Date(from)));
-    }
-    if (to) {
-      conditions.push(lte(pnodeStats.recordedAt, new Date(to)));
-    }
+    const periodMs = {
+      '24h': 24 * 60 * 60 * 1000,
+      '7d': 7 * 24 * 60 * 60 * 1000,
+      '30d': 30 * 24 * 60 * 60 * 1000,
+      '90d': 90 * 24 * 60 * 60 * 1000,
+    }[period];
+    const startTime = new Date(Date.now() - periodMs);
 
     const data = await db
       .select({
-        recordedAt: pnodeStats.recordedAt,
-        cpuUsage: pnodeStats.cpuUsage,
-        memoryUsage: pnodeStats.memoryUsage,
-        diskUsage: pnodeStats.diskUsage,
-        totalStorage: pnodeStats.totalStorage,
-        usedStorage: pnodeStats.usedStorage,
-        filesCount: pnodeStats.filesCount,
-        bytesReceived: pnodeStats.bytesReceived,
-        bytesSent: pnodeStats.bytesSent,
-        peersCount: pnodeStats.peersCount,
-        uptimeSeconds: pnodeStats.uptimeSeconds,
-        requestsHandled: pnodeStats.requestsHandled,
+        id: snapshots.id,
+        taken_at: snapshots.takenAt,
+        source_node: snapshots.sourceNode,
+        total_pnodes_observed: snapshots.totalPnodesObserved,
+        total_storage_committed: snapshots.totalStorageCommitted,
+        total_storage_used: snapshots.totalStorageUsed,
       })
-      .from(pnodeStats)
-      .where(and(...conditions))
-      .orderBy(desc(pnodeStats.recordedAt))
-      .limit(limit);
+      .from(snapshots)
+      .where(gte(snapshots.takenAt, startTime))
+      .orderBy(desc(snapshots.takenAt));
 
     if (format === 'csv') {
       const csv = toCSV(data as unknown as Record<string, unknown>[]);
       return reply
         .header('Content-Type', 'text/csv')
-        .header('Content-Disposition', `attachment; filename="pnode_${id}_stats.csv"`)
+        .header('Content-Disposition', `attachment; filename="snapshots_${period}.csv"`)
         .send(csv);
     }
 
     return reply.send({
-      pnodeId: id,
-      exportedAt: new Date().toISOString(),
+      exported_at: new Date().toISOString(),
+      period,
       count: data.length,
       data,
     });
   });
 
-  // GET /api/export/pnodes/:id/credits - Export credits history for a pNode
-  app.get('/pnodes/:id/credits', async (request, reply) => {
-    const { id } = idParamSchema.parse(request.params);
-    const { format, from, to, limit } = exportQuerySchema.parse(request.query);
+  /**
+   * GET /api/export/pnodes/:pubkey/history - Export observation history for a pNode
+   */
+  app.get('/pnodes/:pubkey/history', async (request, reply) => {
+    const { pubkey } = request.params as { pubkey: string };
+    const { period, format } = periodQuerySchema.parse(request.query);
 
-    const conditions = [eq(creditsHistory.pnodeId, id)];
-    if (from) {
-      conditions.push(gte(creditsHistory.recordedAt, new Date(from)));
+    // Find the pNode
+    const [node] = await db.select()
+      .from(pnodes)
+      .where(eq(pnodes.pubkey, pubkey))
+      .limit(1);
+
+    if (!node) {
+      return reply.status(404).send({ error: 'pNode not found' });
     }
-    if (to) {
-      conditions.push(lte(creditsHistory.recordedAt, new Date(to)));
-    }
+
+    const periodMs = {
+      '24h': 24 * 60 * 60 * 1000,
+      '7d': 7 * 24 * 60 * 60 * 1000,
+      '30d': 30 * 24 * 60 * 60 * 1000,
+      '90d': 90 * 24 * 60 * 60 * 1000,
+    }[period];
+    const startTime = new Date(Date.now() - periodMs);
 
     const data = await db
       .select({
-        recordedAt: creditsHistory.recordedAt,
-        credits: creditsHistory.credits,
-        previousCredits: creditsHistory.previousCredits,
-        creditsChange: creditsHistory.creditsChange,
-        rank: creditsHistory.rank,
+        observed_at: pnodeObservations.observedAt,
+        version: pnodeObservations.version,
+        storage_committed: pnodeObservations.storageCommitted,
+        storage_used: pnodeObservations.storageUsed,
+        uptime_seconds: pnodeObservations.uptimeSeconds,
+        is_public: pnodeObservations.isPublic,
       })
-      .from(creditsHistory)
-      .where(and(...conditions))
-      .orderBy(desc(creditsHistory.recordedAt))
-      .limit(limit);
+      .from(pnodeObservations)
+      .where(and(
+        eq(pnodeObservations.pnodeId, node.id),
+        gte(pnodeObservations.observedAt, startTime),
+      ))
+      .orderBy(desc(pnodeObservations.observedAt));
 
     if (format === 'csv') {
       const csv = toCSV(data as unknown as Record<string, unknown>[]);
       return reply
         .header('Content-Type', 'text/csv')
-        .header('Content-Disposition', `attachment; filename="pnode_${id}_credits.csv"`)
+        .header('Content-Disposition', `attachment; filename="pnode_${pubkey.slice(0, 8)}_history.csv"`)
         .send(csv);
     }
 
     return reply.send({
-      pnodeId: id,
-      exportedAt: new Date().toISOString(),
+      pubkey,
+      exported_at: new Date().toISOString(),
+      period,
       count: data.length,
       data,
     });
-  });
-
-  // GET /api/export/network-summary - Export network summary
-  app.get('/network-summary', async (request, reply) => {
-    const { format } = exportQuerySchema.parse(request.query);
-
-    // Get network stats
-    const statsResult = await db.execute(sql`
-      SELECT
-        COUNT(*) as total_pnodes,
-        COUNT(*) FILTER (WHERE status = 'online') as online_pnodes,
-        COUNT(*) FILTER (WHERE status = 'offline') as offline_pnodes,
-        COALESCE(SUM(credits), 0) as total_credits,
-        COALESCE(AVG(credits) FILTER (WHERE credits > 0), 0) as avg_credits,
-        COALESCE(AVG(uptime_percentage) FILTER (WHERE uptime_percentage IS NOT NULL), 0) as avg_uptime,
-        COUNT(DISTINCT version) as unique_versions
-      FROM pnodes
-    `);
-
-    const statsRow = statsResult[0];
-    if (!statsRow) {
-      throw new Error('Failed to fetch network summary stats');
-    }
-    const stats = statsRow as Record<string, unknown>;
-
-    const summary = {
-      exportedAt: new Date().toISOString(),
-      network: {
-        totalPNodes: stats.total_pnodes,
-        onlinePNodes: stats.online_pnodes,
-        offlinePNodes: stats.offline_pnodes,
-        totalCredits: stats.total_credits,
-        averageCredits: stats.avg_credits,
-        averageUptime: stats.avg_uptime,
-        uniqueVersions: stats.unique_versions,
-      },
-    };
-
-    if (format === 'csv') {
-      const flatData = [{
-        exportedAt: summary.exportedAt,
-        ...summary.network,
-      }];
-      const csv = toCSV(flatData as Record<string, unknown>[]);
-      return reply
-        .header('Content-Type', 'text/csv')
-        .header('Content-Disposition', `attachment; filename="network_summary_${new Date().toISOString().split('T')[0]}.csv"`)
-        .send(csv);
-    }
-
-    return reply.send(summary);
   });
 };
-

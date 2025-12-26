@@ -8,14 +8,9 @@ import { db, closeDb } from './db/index.js';
 import { closeRedis, isRedisConnected } from './cache/redis.js';
 import { pnodesRoutes } from './routes/pnodes.js';
 import { statsRoutes } from './routes/stats.js';
-import { alertsRoutes } from './routes/alerts.js';
-import { leaderboardRoutes } from './routes/leaderboard.js';
 import { exportRoutes } from './routes/export.js';
-import analyticsRoutes from './routes/analytics.js';
 import { websocketHandler } from './websocket/handler.js';
-import { startCollectorJobs, stopCollectorJobs } from './jobs/collector.js';
-import { checkPrpcPorts, checkTcpPort } from './utils/port-checker.js';
-import { pnodeService } from './services/pnode.service.js';
+import { startCollectorJobs, stopCollectorJobs, getCollectorStatus } from './jobs/collector.js';
 
 const app = Fastify({
   logger: config.isDev
@@ -50,7 +45,7 @@ async function bootstrap() {
       max: 100,
       timeWindow: '1 minute',
       cache: 10000,
-      allowList: ['127.0.0.1', '::1'], // Allow localhost
+      allowList: ['127.0.0.1', '::1'],
       keyGenerator: (request) => {
         return request.ip;
       },
@@ -66,139 +61,64 @@ async function bootstrap() {
 
     await app.register(websocket);
 
-    // Health check endpoint (no rate limit)
+    // Health check endpoint
     app.get('/health', { config: { rateLimit: false } }, async () => {
       return {
         status: 'ok',
         timestamp: new Date().toISOString(),
         database: db ? 'connected' : 'disconnected',
         redis: isRedisConnected() ? 'connected' : 'disconnected',
-        version: '1.0.0',
+        collector: getCollectorStatus(),
+        version: '2.0.0',
       };
-    });
-
-    // pRPC port connectivity check endpoint
-    app.get('/health/prpc', { config: { rateLimit: false } }, async (request, reply) => {
-      const query = request.query as { limit?: string; sample?: string };
-      const limit = query.limit ? parseInt(query.limit, 10) : 10;
-      const sampleOnly = query.sample === 'true';
-
-      try {
-        // Get pNodes to check
-        let pnodeIps: string[];
-        
-        if (sampleOnly) {
-          // Sample a few random pNodes
-          const allPNodes = await pnodeService.getPNodes({ limit: 50 });
-          const shuffled = allPNodes.data.sort(() => 0.5 - Math.random());
-          pnodeIps = shuffled
-            .slice(0, limit)
-            .map((p) => p.ipAddress)
-            .filter((ip): ip is string => Boolean(ip));
-        } else {
-          // Check seed nodes
-          pnodeIps = config.seedNodes.slice(0, limit);
-        }
-
-        if (pnodeIps.length === 0) {
-          return reply.status(404).send({
-            error: 'No pNodes found to check',
-            message: 'Try running discovery first: POST /api/pnodes/discover',
-          });
-        }
-
-        // Check ports
-        const result = await checkPrpcPorts(pnodeIps, config.prpcPort, 5000);
-
-        return {
-          timestamp: new Date().toISOString(),
-          prpcPort: config.prpcPort,
-          checked: result.total,
-          reachable: result.reachable,
-          unreachable: result.unreachable,
-          successRate: result.total > 0 ? ((result.reachable / result.total) * 100).toFixed(1) + '%' : '0%',
-          results: result.results.map((r) => ({
-            host: r.host,
-            port: r.port,
-            status: r.reachable ? '✅ reachable' : '❌ unreachable',
-            latency: r.latency ? `${r.latency}ms` : undefined,
-            error: r.error,
-          })),
-        };
-      } catch (error) {
-        return reply.status(500).send({
-          error: 'Failed to check pRPC ports',
-          message: error instanceof Error ? error.message : 'Unknown error',
-        });
-      }
-    });
-
-    // Check a specific pNode's pRPC port
-    app.get('/health/prpc/:ip', { config: { rateLimit: false } }, async (request, reply) => {
-      const params = request.params as { ip: string };
-      const query = request.query as { port?: string };
-      const port = query.port ? parseInt(query.port, 10) : config.prpcPort;
-
-      try {
-        const result = await checkTcpPort(params.ip, port, 5000);
-
-        return {
-          timestamp: new Date().toISOString(),
-          host: result.host,
-          port: result.port,
-          reachable: result.reachable,
-          status: result.reachable ? '✅ reachable' : '❌ unreachable',
-          latency: result.latency ? `${result.latency}ms` : undefined,
-          error: result.error,
-          endpoint: `http://${result.host}:${result.port}/rpc`,
-        };
-      } catch (error) {
-        return reply.status(500).send({
-          error: 'Failed to check pRPC port',
-          message: error instanceof Error ? error.message : 'Unknown error',
-        });
-      }
     });
 
     // API info endpoint
     app.get('/', async () => {
       return {
         name: 'Xandeum pNode Analytics API',
-        version: '1.0.0',
-        description: 'Analytics platform for Xandeum pNodes',
+        version: '2.0.0',
+        description: 'Clean analytics platform for Xandeum pNodes - raw data only',
         endpoints: {
-          pnodes: '/api/pnodes',
-          stats: '/api/stats',
-          alerts: '/api/alerts',
-          leaderboard: '/api/leaderboard',
-          export: '/api/export',
-          analytics: '/api/analytics',
+          pnodes: {
+            list: 'GET /api/pnodes?search=&sort=storage_committed&order=desc&limit=100',
+            search: 'GET /api/pnodes/search/:query',
+            ranking: 'GET /api/pnodes/ranking?sort=storage_committed&limit=50',
+            single: 'GET /api/pnodes/:pubkey',
+            history: 'GET /api/pnodes/:pubkey/history?period=7d',
+            versions: 'GET /api/pnodes/stats/versions',
+            triggerSnapshot: 'POST /api/pnodes/snapshot',
+          },
+          stats: {
+            current: 'GET /api/stats',
+            snapshots: 'GET /api/stats/snapshots?period=7d',
+            networkSize: 'GET /api/stats/network-size?period=7d',
+            storageTrend: 'GET /api/stats/storage-trend?period=7d',
+            versionTrend: 'GET /api/stats/version-trend?period=7d',
+            newNodes: 'GET /api/stats/new-nodes?period=7d',
+          },
+          export: {
+            pnodes: 'GET /api/export/pnodes?format=json|csv',
+            ranking: 'GET /api/export/ranking?format=json|csv',
+            snapshots: 'GET /api/export/snapshots?period=7d&format=json|csv',
+            pnodeHistory: 'GET /api/export/pnodes/:pubkey/history?period=7d&format=json|csv',
+          },
           websocket: '/ws',
           health: '/health',
-          healthPrpc: '/health/prpc',
-          diagnostics: '/api/pnodes/diagnostics/invalid-ips',
         },
-        analyticsEndpoints: {
-          chartUptime: '/api/analytics/chart/uptime?period=7d&interval=1h',
-          chartStorage: '/api/analytics/chart/storage?period=30d&interval=1d',
-          chartPerformance: '/api/analytics/chart/performance?period=24h&interval=15m',
-          geographic: '/api/analytics/geographic',
-          healthDistribution: '/api/analytics/health-distribution',
-          anomalies: '/api/analytics/anomalies',
-          connectionHealth: '/api/analytics/connection-health',
-          networkOverview: '/api/analytics/network-overview',
-        },
-        documentation: 'See README.md for full API documentation',
+        principles: [
+          'Only raw pRPC data - no invented metrics',
+          'Snapshot-based collection every 15 minutes',
+          'Historical time-series from observations',
+          'No health scores, reliability ratings, or geolocation',
+        ],
       };
     });
 
     // Register routes
     await app.register(pnodesRoutes, { prefix: '/api/pnodes' });
     await app.register(statsRoutes, { prefix: '/api/stats' });
-    await app.register(alertsRoutes, { prefix: '/api/alerts' });
-    await app.register(leaderboardRoutes, { prefix: '/api/leaderboard' });
     await app.register(exportRoutes, { prefix: '/api/export' });
-    await app.register(analyticsRoutes, { prefix: '/api/analytics' });
 
     // Register WebSocket handler
     await app.register(websocketHandler);
@@ -209,19 +129,15 @@ async function bootstrap() {
     // Start server
     try {
       await app.listen({ port: config.port, host: config.host });
-      console.log(`🚀 Xandeum pNode Analytics API running at http://${config.host}:${config.port}`);
+      console.log(`🚀 Xandeum pNode Analytics API v2.0 running at http://${config.host}:${config.port}`);
       console.log(`📊 Environment: ${config.nodeEnv}`);
-      console.log(`📈 Endpoints: /api/pnodes, /api/stats, /api/alerts, /api/leaderboard, /api/export, /api/analytics`);
+      console.log(`📈 Endpoints: /api/pnodes, /api/stats`);
+      console.log(`⏱️  Snapshot interval: every 15 minutes`);
     } catch (err: unknown) {
       if (err && typeof err === 'object' && 'code' in err && err.code === 'EADDRINUSE') {
         console.error('\n❌ Port conflict detected!');
         console.error(`   Port ${config.port} is already in use.`);
-        console.error('\n   To fix this, you can:');
-        console.error(`   1. Find and kill the process using port ${config.port}:`);
-        console.error(`      lsof -ti:${config.port} | xargs kill -9`);
-        console.error(`   2. Or use a different port by setting PORT environment variable:`);
-        console.error(`      PORT=3001 bun dev`);
-        console.error('\n');
+        console.error(`   lsof -ti:${config.port} | xargs kill -9`);
         process.exit(1);
       }
       throw err;
@@ -247,4 +163,3 @@ signals.forEach((signal) => {
 });
 
 bootstrap();
-

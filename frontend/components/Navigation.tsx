@@ -1,9 +1,9 @@
 'use client'
 
 import { motion } from 'framer-motion'
-import { FaTrophy, FaServer, FaChartLine, FaBell, FaChartArea } from 'react-icons/fa'
+import { FaTrophy, FaServer, FaChartLine } from 'react-icons/fa'
 
-type Page = 'leaderboard' | 'pnodes' | 'stats' | 'alerts' | 'analytics'
+type Page = 'leaderboard' | 'pnodes' | 'stats'
 
 interface NavigationProps {
   currentPage: Page
@@ -12,11 +12,9 @@ interface NavigationProps {
 
 export function Navigation({ currentPage, onPageChange }: NavigationProps) {
   const pages: Array<{ id: Page; label: string; icon: React.ReactNode }> = [
-    { id: 'leaderboard', label: 'Leaderboard', icon: <FaTrophy /> },
+    { id: 'leaderboard', label: 'Ranking', icon: <FaTrophy /> },
     { id: 'pnodes', label: 'pNodes', icon: <FaServer /> },
     { id: 'stats', label: 'Stats', icon: <FaChartLine /> },
-    { id: 'analytics', label: 'Analytics', icon: <FaChartArea /> },
-    { id: 'alerts', label: 'Alerts', icon: <FaBell /> },
   ]
 
   return (

@@ -1,97 +1,56 @@
 /**
- * Statistics API functions
+ * Stats API client - v2.0
  */
 
 import { get } from './client'
 import type {
   NetworkStats,
-  TrendsData,
-  TrendsQueryParams,
-  StatsSummary,
-  VersionDistribution,
-  TopPNodesQueryParams,
-  TopPNodesResponse,
+  SnapshotsResponse,
+  NetworkSizeResponse,
+  StorageTrendResponse,
+  VersionTrendResponse,
+  NewNodesResponse,
+  PeriodQueryParams,
 } from '@/types/api'
 
 /**
- * Get current network-wide statistics
+ * Get current network stats
  */
 export async function getNetworkStats(): Promise<NetworkStats> {
-  return get<NetworkStats>('/stats/network')
+  return get<NetworkStats>('/stats')
 }
 
 /**
- * Get historical trends for the network
+ * Get list of snapshots
  */
-export async function getTrends(
-  params?: TrendsQueryParams
-): Promise<TrendsData> {
-  return get<TrendsData>('/stats/trends', params)
+export async function getSnapshots(params?: PeriodQueryParams): Promise<SnapshotsResponse> {
+  return get<SnapshotsResponse>('/stats/snapshots', params)
 }
 
 /**
- * Get aggregated stats for a custom time range
+ * Get network size (pNode count) over time
  */
-export async function getStatsForPeriod(params: {
-  from: string
-  to: string
-}): Promise<{
-  from: string
-  to: string
-  stats: {
-    avgCpu: number
-    avgMemory: number
-    avgDisk: number
-    maxStorage: number
-    avgPeers: number
-    totalRecords: number
-  }
-}> {
-  return get('/stats/period', params)
+export async function getNetworkSize(params?: PeriodQueryParams): Promise<NetworkSizeResponse> {
+  return get<NetworkSizeResponse>('/stats/network-size', params)
 }
 
 /**
- * Get recent events across all pNodes
+ * Get storage trend over time
  */
-export async function getRecentEvents(params?: {
-  limit?: number
-}): Promise<{
-  events: Array<{
-    event: any
-    pnode: {
-      id: string
-      pubkey: string
-      ipAddress: string | null
-    }
-  }>
-  count: number
-}> {
-  return get('/stats/events', params)
+export async function getStorageTrend(params?: PeriodQueryParams): Promise<StorageTrendResponse> {
+  return get<StorageTrendResponse>('/stats/storage-trend', params)
 }
 
 /**
- * Get version distribution across the network
+ * Get version trend over time
  */
-export async function getVersionDistribution(): Promise<{
-  distribution: VersionDistribution[]
-  total: number
-}> {
-  return get('/stats/versions')
+export async function getVersionTrend(params?: PeriodQueryParams): Promise<VersionTrendResponse> {
+  return get<VersionTrendResponse>('/stats/version-trend', params)
 }
 
 /**
- * Get top pNodes by a specific metric
+ * Get new nodes discovered
  */
-export async function getTopPNodes(
-  params?: TopPNodesQueryParams
-): Promise<TopPNodesResponse> {
-  return get<TopPNodesResponse>('/stats/top', params)
+export async function getNewNodes(params?: PeriodQueryParams): Promise<NewNodesResponse> {
+  return get<NewNodesResponse>('/stats/new-nodes', params)
 }
-
-/**
- * Get comprehensive summary of network stats
- */
-export async function getStatsSummary(): Promise<StatsSummary> {
-  return get<StatsSummary>('/stats/summary')
-}
-

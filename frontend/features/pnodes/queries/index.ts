@@ -1,31 +1,27 @@
 /**
- * TanStack Query hooks for pNodes
- * Moved to features/pnodes structure
+ * TanStack Query hooks for pNodes - v2.0
  */
 
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import * as pnodesApi from '../apis'
 import type {
   PNodesQueryParams,
-  PNode,
-  PNodeStatsResponse,
-  PNodeEventsResponse,
+  RankingQueryParams,
+  HistoryQueryParams,
 } from '@/types/api'
 
 // Query keys
 export const pnodesKeys = {
   all: ['pnodes'] as const,
   lists: () => [...pnodesKeys.all, 'list'] as const,
-  list: (params?: PNodesQueryParams) =>
-    [...pnodesKeys.lists(), params] as const,
+  list: (params?: PNodesQueryParams) => [...pnodesKeys.lists(), params] as const,
+  search: (query: string) => [...pnodesKeys.all, 'search', query] as const,
+  ranking: (params?: RankingQueryParams) => [...pnodesKeys.all, 'ranking', params] as const,
   details: () => [...pnodesKeys.all, 'detail'] as const,
-  detail: (id: string) => [...pnodesKeys.details(), id] as const,
-  stats: (id: string, params?: any) =>
-    [...pnodesKeys.detail(id), 'stats', params] as const,
-  events: (id: string, params?: any) =>
-    [...pnodesKeys.detail(id), 'events', params] as const,
+  detail: (pubkey: string) => [...pnodesKeys.details(), pubkey] as const,
+  history: (pubkey: string, params?: HistoryQueryParams) =>
+    [...pnodesKeys.detail(pubkey), 'history', params] as const,
   versions: () => [...pnodesKeys.all, 'versions'] as const,
-  statusDistribution: () => [...pnodesKeys.all, 'status-distribution'] as const,
 }
 
 /**
@@ -40,98 +36,77 @@ export function usePNodes(params?: PNodesQueryParams) {
 }
 
 /**
- * Get a specific pNode by ID
+ * Search pNodes by pubkey
  */
-export function usePNode(id: string, enabled = true) {
+export function useSearchPNodes(query: string, enabled = true) {
   return useQuery({
-    queryKey: pnodesKeys.detail(id),
-    queryFn: () => pnodesApi.getPNode(id),
-    enabled: enabled && !!id,
+    queryKey: pnodesKeys.search(query),
+    queryFn: () => pnodesApi.searchPNodes(query),
+    enabled: enabled && query.length >= 3,
     staleTime: 30000,
   })
 }
 
 /**
- * Get historical stats for a pNode
+ * Get pNode ranking
  */
-export function usePNodeStats(
-  id: string,
-  params?: { from?: string; to?: string; limit?: number },
+export function useRanking(params?: RankingQueryParams) {
+  return useQuery({
+    queryKey: pnodesKeys.ranking(params),
+    queryFn: () => pnodesApi.getRanking(params),
+    staleTime: 60000,
+  })
+}
+
+/**
+ * Get a specific pNode by pubkey
+ */
+export function usePNode(pubkey: string, enabled = true) {
+  return useQuery({
+    queryKey: pnodesKeys.detail(pubkey),
+    queryFn: () => pnodesApi.getPNode(pubkey),
+    enabled: enabled && !!pubkey,
+    staleTime: 30000,
+  })
+}
+
+/**
+ * Get observation history for a pNode
+ */
+export function usePNodeHistory(
+  pubkey: string,
+  params?: HistoryQueryParams,
   enabled = true
 ) {
   return useQuery({
-    queryKey: pnodesKeys.stats(id, params),
-    queryFn: () => pnodesApi.getPNodeStats(id, params),
-    enabled: enabled && !!id,
-    staleTime: 30000,
+    queryKey: pnodesKeys.history(pubkey, params),
+    queryFn: () => pnodesApi.getPNodeHistory(pubkey, params),
+    enabled: enabled && !!pubkey,
+    staleTime: 60000,
   })
 }
 
 /**
- * Get events for a pNode
+ * Get version distribution
  */
-export function usePNodeEvents(
-  id: string,
-  params?: { limit?: number },
-  enabled = true
-) {
-  return useQuery({
-    queryKey: pnodesKeys.events(id, params),
-    queryFn: () => pnodesApi.getPNodeEvents(id, params),
-    enabled: enabled && !!id,
-    staleTime: 30000,
-  })
-}
-
-/**
- * Get unique pNode versions
- */
-export function usePNodeVersions() {
+export function useVersions() {
   return useQuery({
     queryKey: pnodesKeys.versions(),
-    queryFn: () => pnodesApi.getPNodeVersions(),
-    staleTime: 5 * 60 * 1000, // 5 minutes
+    queryFn: () => pnodesApi.getVersions(),
+    staleTime: 5 * 60 * 1000,
   })
 }
 
 /**
- * Get pNode status distribution
+ * Trigger a manual snapshot
  */
-export function usePNodeStatusDistribution() {
-  return useQuery({
-    queryKey: pnodesKeys.statusDistribution(),
-    queryFn: () => pnodesApi.getPNodeStatusDistribution(),
-    staleTime: 30000,
-  })
-}
-
-/**
- * Trigger pNode discovery
- */
-export function useDiscoverPNodes() {
+export function useTriggerSnapshot() {
   const queryClient = useQueryClient()
 
   return useMutation({
-    mutationFn: () => pnodesApi.discoverPNodes(),
+    mutationFn: () => pnodesApi.triggerSnapshot(),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: pnodesKeys.lists() })
-      queryClient.invalidateQueries({ queryKey: pnodesKeys.statusDistribution() })
+      queryClient.invalidateQueries({ queryKey: pnodesKeys.all })
     },
   })
 }
-
-/**
- * Manually poll a specific pNode
- */
-export function usePollPNode() {
-  const queryClient = useQueryClient()
-
-  return useMutation({
-    mutationFn: (id: string) => pnodesApi.pollPNode(id),
-    onSuccess: (_, id) => {
-      queryClient.invalidateQueries({ queryKey: pnodesKeys.detail(id) })
-    },
-  })
-}
-
-

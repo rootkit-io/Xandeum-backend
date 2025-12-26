@@ -1,213 +1,360 @@
-import { FastifyPluginAsync } from 'fastify';
+import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { pnodeService } from '../services/pnode.service.js';
+import { db } from '../db/index.js';
+import { pnodes, pnodeObservations } from '../db/schema.js';
+import { eq, desc, asc, like, sql, and, gte } from 'drizzle-orm';
+import { getCache, setCache, CACHE_KEYS, CACHE_TTL } from '../cache/redis.js';
+import { triggerSnapshot } from '../jobs/collector.js';
 
-// Request schemas
+// Query schemas
 const listQuerySchema = z.object({
-  status: z.enum(['online', 'offline', 'unknown']).optional(),
   search: z.string().optional(),
+  sort: z.enum(['storage_committed', 'storage_used', 'uptime', 'last_observed', 'observation_count']).optional().default('storage_committed'),
+  order: z.enum(['asc', 'desc']).optional().default('desc'),
+  limit: z.coerce.number().min(1).max(500).optional().default(100),
+  offset: z.coerce.number().min(0).optional().default(0),
   version: z.string().optional(),
-  limit: z.coerce.number().min(1).max(100).default(50),
-  offset: z.coerce.number().min(0).default(0),
+  is_public: z.enum(['true', 'false']).optional(),
 });
 
-const idParamSchema = z.object({
-  id: z.string().uuid(),
+const historyQuerySchema = z.object({
+  period: z.enum(['24h', '7d', '30d', '90d']).optional().default('7d'),
+  limit: z.coerce.number().min(1).max(1000).optional().default(100),
 });
 
-const statsQuerySchema = z.object({
-  from: z.string().datetime().optional(),
-  to: z.string().datetime().optional(),
-  limit: z.coerce.number().min(1).max(500).default(100),
+const rankingQuerySchema = z.object({
+  sort: z.enum(['storage_committed', 'storage_used', 'uptime', 'observation_count']).optional().default('storage_committed'),
+  limit: z.coerce.number().min(1).max(100).optional().default(50),
 });
 
-export const pnodesRoutes: FastifyPluginAsync = async (app) => {
-  // GET /api/pnodes - List all pNodes with filtering
-  app.get('/', async (request, reply) => {
+// Helper to format bytes to human readable
+function formatBytes(bytes: number | null | undefined): string {
+  if (bytes === null || bytes === undefined) return '0 B';
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  let unitIndex = 0;
+  let value = bytes;
+  while (value >= 1024 && unitIndex < units.length - 1) {
+    value /= 1024;
+    unitIndex++;
+  }
+  return `${value.toFixed(2)} ${units[unitIndex]}`;
+}
+
+// Helper to format uptime
+function formatUptime(seconds: number | null | undefined): string {
+  if (!seconds) return '0s';
+  const days = Math.floor(seconds / 86400);
+  const hours = Math.floor((seconds % 86400) / 3600);
+  const mins = Math.floor((seconds % 3600) / 60);
+  if (days > 0) return `${days}d ${hours}h`;
+  if (hours > 0) return `${hours}h ${mins}m`;
+  return `${mins}m`;
+}
+
+export async function pnodesRoutes(fastify: FastifyInstance) {
+  /**
+   * GET /api/pnodes - List all pNodes with search and filtering
+   */
+  fastify.get('/', async (request, _reply) => {
     const query = listQuerySchema.parse(request.query);
-
-    const result = await pnodeService.getPNodes({
-      status: query.status,
-      search: query.search,
-      version: query.version,
-      limit: query.limit,
-      offset: query.offset,
-    });
-
-    return reply.send(result);
-  });
-
-  // GET /api/pnodes/versions - Get unique versions
-  app.get('/versions', async (_request, reply) => {
-    const versions = await pnodeService.getVersions();
-    return reply.send({ versions });
-  });
-
-  // GET /api/pnodes/status-distribution - Get status counts
-  app.get('/status-distribution', async (_request, reply) => {
-    const distribution = await pnodeService.getStatusDistribution();
-    return reply.send({ distribution });
-  });
-
-  // GET /api/pnodes/:id - Get pNode details
-  app.get('/:id', async (request, reply) => {
-    const { id } = idParamSchema.parse(request.params);
-
-    const pnode = await pnodeService.getPNodeById(id);
-
-    if (!pnode) {
-      return reply.status(404).send({ error: 'pNode not found' });
+    
+    // Build cache key
+    const cacheKey = `${CACHE_KEYS.PNODE_LIST}:${JSON.stringify(query)}`;
+    const cached = await getCache<unknown>(cacheKey);
+    if (cached) {
+      return cached;
     }
-
-    return reply.send(pnode);
-  });
-
-  // GET /api/pnodes/:id/stats - Get historical stats
-  app.get('/:id/stats', async (request, reply) => {
-    const { id } = idParamSchema.parse(request.params);
-    const query = statsQuerySchema.parse(request.query);
-
-    const pnode = await pnodeService.getPNodeById(id);
-
-    if (!pnode) {
-      return reply.status(404).send({ error: 'pNode not found' });
+    
+    // Build where conditions
+    const conditions = [];
+    
+    if (query.search) {
+      // Search by pubkey (partial match)
+      conditions.push(like(pnodes.pubkey, `%${query.search}%`));
     }
-
-    const stats = await pnodeService.getPNodeStats(id, {
-      from: query.from ? new Date(query.from) : undefined,
-      to: query.to ? new Date(query.to) : undefined,
-      limit: query.limit,
-    });
-
-    return reply.send({
-      pnodeId: id,
-      stats,
-      count: stats.length,
-    });
-  });
-
-  // GET /api/pnodes/:id/events - Get pNode events
-  app.get('/:id/events', async (request, reply) => {
-    const { id } = idParamSchema.parse(request.params);
-    const { limit } = z.object({ limit: z.coerce.number().min(1).max(100).default(50) }).parse(request.query);
-
-    const pnode = await pnodeService.getPNodeById(id);
-
-    if (!pnode) {
-      return reply.status(404).send({ error: 'pNode not found' });
+    
+    if (query.version) {
+      conditions.push(eq(pnodes.version, query.version));
     }
-
-    const events = await pnodeService.getPNodeEvents(id, limit);
-
-    return reply.send({
-      pnodeId: id,
-      events,
-      count: events.length,
-    });
-  });
-
-  // POST /api/pnodes/discover - Trigger pNode discovery
-  app.post('/discover', async (_request, reply) => {
-    const result = await pnodeService.discoverPNodes();
-
-    return reply.send({
-      message: 'Discovery completed',
-      discovered: result.discovered,
-      updated: result.updated,
-    });
-  });
-
-  // POST /api/pnodes/:id/poll - Poll a specific pNode for latest data
-  app.post('/:id/poll', async (request, reply) => {
-    const { id } = idParamSchema.parse(request.params);
-
-    const pnode = await pnodeService.getPNodeById(id);
-
-    if (!pnode) {
-      return reply.status(404).send({ error: 'pNode not found' });
+    
+    if (query.is_public !== undefined) {
+      conditions.push(eq(pnodes.isPublic, query.is_public === 'true'));
     }
-
-    const success = await pnodeService.pollPNode(pnode);
-
-    return reply.send({
-      message: success ? 'Poll successful' : 'Poll failed - pNode unreachable',
-      success,
-    });
-  });
-
-  // GET /api/pnodes/diagnostics/invalid-ips - Find pNodes with invalid IP addresses
-  app.get('/diagnostics/invalid-ips', async (_request, reply) => {
-    const result = await pnodeService.findInvalidIps();
-
-    return reply.send({
-      summary: {
-        total: result.total,
-        invalid: result.invalid.length,
-        missing: result.missing.length,
-        localhost: result.localhost.length,
+    
+    // Build order by
+    const orderColumn = {
+      storage_committed: pnodes.storageCommitted,
+      storage_used: pnodes.storageUsed,
+      uptime: pnodes.uptimeSeconds,
+      last_observed: pnodes.lastObservedAt,
+      observation_count: pnodes.observationCount,
+    }[query.sort] || pnodes.storageCommitted;
+    
+    const orderDirection = query.order === 'asc' ? asc : desc;
+    
+    // Execute query
+    const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
+    
+    const [data, countResult] = await Promise.all([
+      db.select()
+        .from(pnodes)
+        .where(whereClause)
+        .orderBy(orderDirection(orderColumn))
+        .limit(query.limit)
+        .offset(query.offset),
+      db.select({ count: sql<number>`count(*)` })
+        .from(pnodes)
+        .where(whereClause),
+    ]);
+    
+    const total = countResult[0]?.count || 0;
+    
+    // Format response
+    const formattedData = data.map((node, index) => ({
+      rank: query.offset + index + 1,
+      pubkey: node.pubkey,
+      address: node.address,
+      version: node.version,
+      storage_committed: node.storageCommitted,
+      storage_committed_formatted: formatBytes(node.storageCommitted),
+      storage_used: node.storageUsed,
+      storage_used_formatted: formatBytes(node.storageUsed),
+      storage_usage_percent: node.storageUsagePercent,
+      uptime_seconds: node.uptimeSeconds,
+      uptime_formatted: formatUptime(node.uptimeSeconds),
+      is_public: node.isPublic,
+      rpc_port: node.rpcPort,
+      first_observed_at: node.firstObservedAt,
+      last_observed_at: node.lastObservedAt,
+      observation_count: node.observationCount,
+    }));
+    
+    const result = {
+      data: formattedData,
+      pagination: {
+        total,
+        limit: query.limit,
+        offset: query.offset,
+        hasMore: query.offset + data.length < total,
       },
-      invalid: result.invalid.map((p) => ({
-        id: p.id,
-        pubkey: p.pubkey,
-        ipAddress: p.ipAddress,
-        status: p.status,
-        lastSeenAt: p.lastSeenAt,
-      })),
-      missing: result.missing.map((p) => ({
-        id: p.id,
-        pubkey: p.pubkey,
-        status: p.status,
-        lastSeenAt: p.lastSeenAt,
-      })),
-      localhost: result.localhost.map((p) => ({
-        id: p.id,
-        pubkey: p.pubkey,
-        ipAddress: p.ipAddress,
-        status: p.status,
-        lastSeenAt: p.lastSeenAt,
-      })),
-    });
+    };
+    
+    await setCache(cacheKey, result, CACHE_TTL.SHORT);
+    return result;
   });
-
-  // GET /api/pnodes/diagnostics/validate-ips - Validate all IP addresses
-  app.get('/diagnostics/validate-ips', async (_request, reply) => {
-    const result = await pnodeService.validateIps();
-
-    return reply.send(result);
+  
+  /**
+   * GET /api/pnodes/search/:query - Quick search by pubkey
+   */
+  fastify.get('/search/:query', async (request, reply) => {
+    const { query: searchQuery } = request.params as { query: string };
+    
+    if (!searchQuery || searchQuery.length < 3) {
+      return reply.status(400).send({ error: 'Search query must be at least 3 characters' });
+    }
+    
+    const results = await db.select()
+      .from(pnodes)
+      .where(like(pnodes.pubkey, `%${searchQuery}%`))
+      .orderBy(desc(pnodes.storageCommitted))
+      .limit(20);
+    
+    return {
+      query: searchQuery,
+      count: results.length,
+      results: results.map(node => ({
+        pubkey: node.pubkey,
+        address: node.address,
+        version: node.version,
+        storage_committed_gb: Math.round((node.storageCommitted || 0) / 1e9),
+        uptime_days: Math.round((node.uptimeSeconds || 0) / 86400 * 10) / 10,
+        last_observed_at: node.lastObservedAt,
+      })),
+    };
   });
-
-  // PATCH /api/pnodes/:id/ip - Update a pNode's IP address
-  app.patch('/:id/ip', async (request, reply) => {
-    const { id } = idParamSchema.parse(request.params);
-    const { ip } = z.object({ ip: z.string().min(1) }).parse(request.body);
-
-    const pnode = await pnodeService.getPNodeById(id);
-
-    if (!pnode) {
+  
+  /**
+   * GET /api/pnodes/ranking - Get top pNodes by storage committed
+   */
+  fastify.get('/ranking', async (request, _reply) => {
+    const query = rankingQuerySchema.parse(request.query);
+    
+    const cacheKey = `${CACHE_KEYS.PNODE_LIST}:ranking:${query.sort}:${query.limit}`;
+    const cached = await getCache<unknown>(cacheKey);
+    if (cached) {
+      return cached;
+    }
+    
+    const orderColumn = {
+      storage_committed: pnodes.storageCommitted,
+      storage_used: pnodes.storageUsed,
+      uptime: pnodes.uptimeSeconds,
+      observation_count: pnodes.observationCount,
+    }[query.sort] || pnodes.storageCommitted;
+    
+    const data = await db.select()
+      .from(pnodes)
+      .orderBy(desc(orderColumn))
+      .limit(query.limit);
+    
+    const result = {
+      sort_by: query.sort,
+      count: data.length,
+      ranking: data.map((node, index) => ({
+        rank: index + 1,
+        pubkey: node.pubkey,
+        address: node.address,
+        version: node.version,
+        storage_committed: node.storageCommitted,
+        storage_committed_gb: Math.round((node.storageCommitted || 0) / 1e9),
+        storage_used: node.storageUsed,
+        storage_used_formatted: formatBytes(node.storageUsed),
+        uptime_seconds: node.uptimeSeconds,
+        uptime_days: Math.round((node.uptimeSeconds || 0) / 86400 * 10) / 10,
+        is_public: node.isPublic,
+        observation_count: node.observationCount,
+        last_observed_at: node.lastObservedAt,
+      })),
+    };
+    
+    await setCache(cacheKey, result, CACHE_TTL.SHORT);
+    return result;
+  });
+  
+  /**
+   * GET /api/pnodes/:pubkey - Get single pNode by pubkey (exact match)
+   */
+  fastify.get('/:pubkey', async (request, reply) => {
+    const { pubkey } = request.params as { pubkey: string };
+    
+    const [node] = await db.select()
+      .from(pnodes)
+      .where(eq(pnodes.pubkey, pubkey))
+      .limit(1);
+    
+    if (!node) {
       return reply.status(404).send({ error: 'pNode not found' });
     }
-
-    try {
-      const updated = await pnodeService.updateIpAddress(id, ip);
-
-      if (!updated) {
-        return reply.status(500).send({ error: 'Failed to update IP address' });
-      }
-
-      return reply.send({
-        message: 'IP address updated successfully',
-        pnode: {
-          id: updated.id,
-          pubkey: updated.pubkey,
-          ipAddress: updated.ipAddress,
-        },
-      });
-    } catch (error) {
-      return reply.status(400).send({
-        error: 'Invalid IP address',
-        message: error instanceof Error ? error.message : 'Unknown error',
-      });
-    }
+    
+    return {
+      pubkey: node.pubkey,
+      address: node.address,
+      version: node.version,
+      storage_committed: node.storageCommitted,
+      storage_committed_formatted: formatBytes(node.storageCommitted),
+      storage_used: node.storageUsed,
+      storage_used_formatted: formatBytes(node.storageUsed),
+      storage_usage_percent: node.storageUsagePercent,
+      uptime_seconds: node.uptimeSeconds,
+      uptime_formatted: formatUptime(node.uptimeSeconds),
+      is_public: node.isPublic,
+      rpc_port: node.rpcPort,
+      first_observed_at: node.firstObservedAt,
+      last_observed_at: node.lastObservedAt,
+      observation_count: node.observationCount,
+    };
   });
-};
-
+  
+  /**
+   * GET /api/pnodes/:pubkey/history - Get observation history for a pNode
+   */
+  fastify.get('/:pubkey/history', async (request, reply) => {
+    const { pubkey } = request.params as { pubkey: string };
+    const query = historyQuerySchema.parse(request.query);
+    
+    // Find the pNode
+    const [node] = await db.select()
+      .from(pnodes)
+      .where(eq(pnodes.pubkey, pubkey))
+      .limit(1);
+    
+    if (!node) {
+      return reply.status(404).send({ error: 'pNode not found' });
+    }
+    
+    // Calculate time range
+    const now = new Date();
+    const periodMs = {
+      '24h': 24 * 60 * 60 * 1000,
+      '7d': 7 * 24 * 60 * 60 * 1000,
+      '30d': 30 * 24 * 60 * 60 * 1000,
+      '90d': 90 * 24 * 60 * 60 * 1000,
+    }[query.period];
+    const startTime = new Date(now.getTime() - periodMs);
+    
+    // Get observations
+    const observations = await db.select({
+      observedAt: pnodeObservations.observedAt,
+      version: pnodeObservations.version,
+      storageCommitted: pnodeObservations.storageCommitted,
+      storageUsed: pnodeObservations.storageUsed,
+      uptimeSeconds: pnodeObservations.uptimeSeconds,
+      isPublic: pnodeObservations.isPublic,
+      snapshotId: pnodeObservations.snapshotId,
+    })
+      .from(pnodeObservations)
+      .where(and(
+        eq(pnodeObservations.pnodeId, node.id),
+        gte(pnodeObservations.observedAt, startTime),
+      ))
+      .orderBy(desc(pnodeObservations.observedAt))
+      .limit(query.limit);
+    
+    return {
+      pubkey: node.pubkey,
+      period: query.period,
+      observation_count: observations.length,
+      first_observed_at: node.firstObservedAt,
+      last_observed_at: node.lastObservedAt,
+      history: observations.map(obs => ({
+        observed_at: obs.observedAt,
+        version: obs.version,
+        storage_committed_gb: Math.round((obs.storageCommitted || 0) / 1e9),
+        storage_used: obs.storageUsed,
+        uptime_days: Math.round((obs.uptimeSeconds || 0) / 86400 * 10) / 10,
+        is_public: obs.isPublic,
+      })),
+    };
+  });
+  
+  /**
+   * POST /api/pnodes/snapshot - Manually trigger a snapshot
+   */
+  fastify.post('/snapshot', async (_request, _reply) => {
+    await triggerSnapshot();
+    return { message: 'Snapshot triggered', timestamp: new Date().toISOString() };
+  });
+  
+  /**
+   * GET /api/pnodes/versions - Get version distribution
+   */
+  fastify.get('/stats/versions', async (_request, _reply) => {
+    const cacheKey = `${CACHE_KEYS.NETWORK_STATS}:versions`;
+    const cached = await getCache<unknown>(cacheKey);
+    if (cached) {
+      return cached;
+    }
+    
+    const versionCounts = await db.select({
+      version: pnodes.version,
+      count: sql<number>`count(*)`,
+    })
+      .from(pnodes)
+      .groupBy(pnodes.version)
+      .orderBy(desc(sql`count(*)`));
+    
+    const total = versionCounts.reduce((sum, v) => sum + Number(v.count), 0);
+    
+    const result = {
+      total_pnodes: total,
+      versions: versionCounts.map(v => ({
+        version: v.version || 'unknown',
+        count: Number(v.count),
+        percentage: Math.round((Number(v.count) / total) * 1000) / 10,
+      })),
+    };
+    
+    await setCache(cacheKey, result, CACHE_TTL.MEDIUM);
+    return result;
+  });
+}

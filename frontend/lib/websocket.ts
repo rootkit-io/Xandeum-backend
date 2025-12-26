@@ -6,7 +6,6 @@ import { env } from './env'
 import type {
   WebSocketMessage,
   WebSocketMessageType,
-  AlertTriggeredData,
 } from '@/types/api'
 
 export type WebSocketEventHandler = (data: any) => void

@@ -35,7 +35,7 @@ export function PNodeGrid({ pnodes, onSelect, isLoading }: PNodeGridProps) {
     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
       {pnodes.map((pnode, index) => (
         <PNodeCard
-          key={pnode.id}
+          key={pnode.pubkey}
           pnode={pnode}
           onClick={() => onSelect?.(pnode)}
           delay={index * 0.05}
@@ -44,5 +44,3 @@ export function PNodeGrid({ pnodes, onSelect, isLoading }: PNodeGridProps) {
     </div>
   )
 }
-
-

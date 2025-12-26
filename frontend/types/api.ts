@@ -1,238 +1,213 @@
 /**
- * TypeScript types for Xandeum pNode Analytics API
- * Based on backend-docs.md
+ * TypeScript types for Xandeum pNode Analytics API v2.0
+ * Raw pRPC data only - no invented metrics
  */
 
-// PNode Types
-export type PNodeStatus = 'online' | 'offline' | 'unknown'
+// ========================================
+// PNode Types (v2.0 - Clean)
+// ========================================
 
 export interface PNode {
-  id: string
+  rank?: number
   pubkey: string
-  ipAddress: string | null
-  port: number | null
+  address: string | null
   version: string | null
-  status: PNodeStatus
-  credits: number | null
-  creditsRank: number | null
-  creditsUpdatedAt: string | null
-  uptimePercentage: number | null
-  totalChecks: number | null
-  successfulChecks: number | null
-  firstSeenAt: string
-  lastSeenAt: string
-  metadata: Record<string, unknown> | null
-  createdAt: string
-  updatedAt: string
+  storage_committed: number | null
+  storage_committed_formatted?: string
+  storage_committed_gb?: number
+  storage_used: number | null
+  storage_used_formatted?: string
+  storage_usage_percent: number | null
+  uptime_seconds: number | null
+  uptime_formatted?: string
+  uptime_days?: number
+  is_public: boolean | null
+  rpc_port: number | null
+  first_observed_at: string
+  last_observed_at: string
+  observation_count: number
 }
 
-export interface PNodeStats {
-  id: string
-  pnodeId: string
-  cpuUsage: number | null
-  memoryUsage: number | null
-  diskUsage: number | null
-  totalStorage: number | null
-  usedStorage: number | null
-  filesCount: number | null
-  bytesReceived: number | null
-  bytesSent: number | null
-  peersCount: number | null
-  uptimeSeconds: number | null
-  requestsHandled: number | null
-  rawStats: Record<string, unknown> | null
-  recordedAt: string
-}
-
-export type PNodeEventType =
-  | 'online'
-  | 'offline'
-  | 'version_change'
-  | 'threshold_exceeded'
-  | 'discovered'
-
-export interface PNodeEvent {
-  id: string
-  pnodeId: string
-  eventType: PNodeEventType
-  previousValue: string | null
-  newValue: string | null
-  description: string | null
-  metadata: Record<string, unknown> | null
-  occurredAt: string
-}
-
-// Alert Types
-export type AlertMetricType =
-  | 'cpu_usage'
-  | 'memory_usage'
-  | 'disk_usage'
-  | 'peers_count'
-  | 'status'
-
-export type AlertCondition = 'gt' | 'lt' | 'eq' | 'neq'
-
-export interface Alert {
-  id: string
-  name: string
-  description: string | null
-  metricType: AlertMetricType
-  condition: AlertCondition
-  threshold: number | null
-  thresholdText: string | null
-  pnodeId: string | null
-  isActive: boolean
-  lastTriggeredAt: string | null
-  triggerCount: number
-  createdAt: string
-  updatedAt: string
-}
-
-export interface AlertNotification {
-  id: string
-  alertId: string
-  pnodeId: string
-  currentValue: string
-  message: string
-  isRead: boolean
-  triggeredAt: string
-  pnode?: {
-    id: string
-    pubkey: string
-    ipAddress: string | null
-  }
-}
-
-// Leaderboard Types
-export interface LeaderboardEntry {
-  id: string
-  pubkey: string
-  credits: number
-  rank: number
-  creditsChange: number | null
-  uptimePercentage: number | null
-  status: PNodeStatus
+export interface PNodeObservation {
+  observed_at: string
   version: string | null
+  storage_committed_gb: number
+  storage_used: number | null
+  uptime_days: number
+  is_public: boolean | null
 }
 
-export interface LeaderboardStats {
-  totalCredits: number
-  totalPods: number
-  averageCredits: number
-  medianCredits: number
-  topPodCredits: number
-  lastUpdated: string
-}
+// ========================================
+// Snapshot Types
+// ========================================
 
-export interface CreditsHistory {
+export interface Snapshot {
   id: string
-  pnodeId: string
-  credits: number
-  previousCredits: number | null
-  creditsChange: number | null
-  rank: number | null
-  recordedAt: string
+  taken_at: string
+  source_node: string | null
+  pnodes_observed: number
+  storage_committed_gb: number
+  storage_used_gb: number
+  version_distribution: Record<string, number> | null
 }
 
-// Statistics Types
+// ========================================
+// Network Stats Types
+// ========================================
+
 export interface NetworkStats {
-  totalPNodes: number
-  onlinePNodes: number
-  offlinePNodes: number
-  unknownPNodes: number
-  totalStorage: number
-  usedStorage: number
-  averageCpuUsage: number
-  averageMemoryUsage: number
-  averagePeersCount: number
-  totalFilesCount: number
-  lastUpdated: string
-}
-
-export interface TrendDataPoint {
+  total_pnodes: number
+  public_pnodes: number
+  private_pnodes: number
+  storage: {
+    total_committed: number
+    total_committed_formatted: string
+    total_used: number
+    total_used_formatted: string
+  }
+  average_uptime_seconds: number
+  average_uptime_days: number
+  last_snapshot: {
+    id: string
+    taken_at: string
+    source_node: string
+    pnodes_observed: number
+  } | null
   timestamp: string
-  value: number
-}
-
-export interface TrendsData {
-  pnodeCount: TrendDataPoint[]
-  onlineCount: TrendDataPoint[]
-  storageUsage: TrendDataPoint[]
-  avgCpuUsage: TrendDataPoint[]
-  avgMemoryUsage: TrendDataPoint[]
-  period: '24h' | '7d' | '30d'
 }
 
 export interface VersionDistribution {
   version: string
   count: number
+  percentage: number
 }
 
-export interface StatsSummary {
-  network: NetworkStats
+export interface VersionsResponse {
+  total_pnodes: number
   versions: VersionDistribution[]
-  recentEvents: Array<{
-    type: string
-    pnodePubkey: string
-    occurredAt: string
-  }>
 }
 
+// ========================================
+// Time Series Data
+// ========================================
+
+export interface NetworkSizeDataPoint {
+  timestamp: string
+  pnode_count: number
+}
+
+export interface StorageTrendDataPoint {
+  timestamp: string
+  storage_committed_gb: number
+  storage_used_gb: number
+}
+
+export interface VersionTrendDataPoint {
+  timestamp: string
+  total_pnodes: number
+  versions: Record<string, number>
+}
+
+export interface NewNodeEntry {
+  pubkey: string
+  first_observed_at: string
+  storage_committed_gb: number
+  version: string | null
+}
+
+export interface NewNodesResponse {
+  period: string
+  total_new: number
+  by_day: Array<{ date: string; count: number }>
+  recent: NewNodeEntry[]
+}
+
+// ========================================
 // API Response Types
+// ========================================
+
 export interface PaginatedResponse<T> {
   data: T[]
-  total: number
-  limit: number
-  offset: number
-  hasMore: boolean
+  pagination: {
+    total: number
+    limit: number
+    offset: number
+    hasMore: boolean
+  }
 }
 
 export interface PNodesResponse extends PaginatedResponse<PNode> {}
 
-export interface PNodeStatsResponse {
-  pnodeId: string
-  stats: PNodeStats[]
-  count: number
+export interface PNodeSearchResult {
+  pubkey: string
+  address: string | null
+  version: string | null
+  storage_committed_gb: number
+  uptime_days: number
+  last_observed_at: string
 }
 
-export interface PNodeEventsResponse {
-  pnodeId: string
-  events: PNodeEvent[]
+export interface SearchResponse {
+  query: string
   count: number
+  results: PNodeSearchResult[]
 }
 
-export interface AlertsResponse {
-  alerts: Alert[]
+export interface RankingResponse {
+  sort_by: string
   count: number
+  ranking: PNode[]
 }
 
-export interface AlertNotificationsResponse {
-  notifications: AlertNotification[]
-  count: number
-  unreadCount: number
+export interface PNodeHistoryResponse {
+  pubkey: string
+  period: string
+  observation_count: number
+  first_observed_at: string
+  last_observed_at: string
+  history: PNodeObservation[]
 }
 
-export interface LeaderboardResponse extends PaginatedResponse<LeaderboardEntry> {}
-
-export interface TopPNodesResponse {
-  metric: string
-  pnodes: Array<{
-    id: string
-    pubkey: string
-    ip_address: string | null
-    version: string | null
-    status: PNodeStatus
-    metric_value: number
-  }>
+export interface SnapshotsResponse {
+  period: string
   count: number
+  snapshots: Snapshot[]
 }
 
+export interface NetworkSizeResponse {
+  period: string
+  data_points: number
+  data: NetworkSizeDataPoint[]
+}
+
+export interface StorageTrendResponse {
+  period: string
+  data_points: number
+  data: StorageTrendDataPoint[]
+}
+
+export interface VersionTrendResponse {
+  period: string
+  data_points: number
+  data: VersionTrendDataPoint[]
+}
+
+// ========================================
 // Health & Info Types
+// ========================================
+
+export interface CollectorStatus {
+  seedNodes: string[]
+  snapshotInterval: string
+  scheduledTasksCount: number
+}
+
 export interface HealthResponse {
   status: string
   timestamp: string
   database: string
   redis: string
+  collector: CollectorStatus
   version: string
 }
 
@@ -240,301 +215,81 @@ export interface ApiInfoResponse {
   name: string
   version: string
   description: string
-  endpoints: Record<string, string>
+  endpoints: {
+    pnodes: Record<string, string>
+    stats: Record<string, string>
+    export: Record<string, string>
+    websocket: string
+    health: string
+  }
+  principles: string[]
 }
 
+// ========================================
 // WebSocket Types
+// ========================================
+
 export type WebSocketMessageType =
   | 'connected'
   | 'client_count'
-  | 'alert_triggered'
+  | 'snapshot_complete'
   | 'pong'
   | 'error'
 
 export interface WebSocketMessage {
   type: WebSocketMessageType
-  data: any
+  data: unknown
 }
 
-export interface AlertTriggeredData {
-  alertId: string
-  pnodeId: string
-  pnodePubkey: string
-  message: string
-  currentValue: string
-  triggeredAt: string
+export interface SnapshotCompleteData {
+  snapshotId: string
+  pnodesObserved: number
+  newNodes: number
+  updatedNodes: number
+  totalStorageCommittedGB: number
+  timestamp: string
 }
 
-// Request Types
-export interface CreateAlertRequest {
-  name: string
-  description?: string | null
-  metricType: AlertMetricType
-  condition: AlertCondition
-  threshold?: number | null
-  thresholdText?: string | null
-  pnodeId?: string | null
-}
-
-export interface UpdateAlertRequest {
-  name?: string
-  description?: string | null
-  metricType?: AlertMetricType
-  condition?: AlertCondition
-  threshold?: number | null
-  thresholdText?: string | null
-  isActive?: boolean
-}
-
-export interface MarkNotificationsReadRequest {
-  notificationIds: string[]
-}
-
+// ========================================
 // Query Parameters
+// ========================================
+
 export interface PNodesQueryParams {
-  status?: PNodeStatus
   search?: string
+  sort?: 'storage_committed' | 'storage_used' | 'uptime' | 'last_observed' | 'observation_count'
+  order?: 'asc' | 'desc'
+  limit?: number
+  offset?: number
   version?: string
-  limit?: number
-  offset?: number
+  is_public?: 'true' | 'false'
 }
 
-export interface StatsQueryParams {
-  from?: string
-  to?: string
+export interface RankingQueryParams {
+  sort?: 'storage_committed' | 'storage_used' | 'uptime' | 'observation_count'
   limit?: number
 }
 
-export interface TrendsQueryParams {
-  period?: '24h' | '7d' | '30d'
-}
-
-export interface TopPNodesQueryParams {
-  metric?: 'storage' | 'uptime' | 'peers' | 'requests'
+export interface HistoryQueryParams {
+  period?: '24h' | '7d' | '30d' | '90d'
   limit?: number
 }
 
-export interface LeaderboardQueryParams {
-  limit?: number
-  offset?: number
+export interface PeriodQueryParams {
+  period?: '24h' | '7d' | '30d' | '90d'
 }
 
 export interface ExportQueryParams {
   format?: 'json' | 'csv'
+  period?: '24h' | '7d' | '30d' | '90d'
   limit?: number
-  from?: string
-  to?: string
 }
 
 // ========================================
-// Analytics Types
+// Status Distribution (for charts)
 // ========================================
 
-// Chart periods and intervals
-export type ChartPeriod = '1h' | '24h' | '7d' | '30d'
-export type ChartInterval = '15m' | '1h' | '1d'
-
-// Health grades
-export type HealthGrade = 'A' | 'B' | 'C' | 'D' | 'F'
-
-// Anomaly types
-export type AnomalyType =
-  | 'mass_offline'
-  | 'performance_degradation'
-  | 'storage_anomaly'
-  | 'version_rollback'
-
-// Anomaly severity
-export type AnomalySeverity = 'low' | 'medium' | 'high' | 'critical'
-
-// Circuit breaker state
-export type CircuitState = 'closed' | 'open' | 'half-open'
-
-// Uptime Chart
-export interface UptimeDataPoint {
-  timestamp: string
-  avg_uptime_hours: number
-  node_count: number
+export interface StatusDistribution {
+  online: number
+  offline: number
+  unknown: number
 }
-
-export interface UptimeChartResponse {
-  period: ChartPeriod
-  interval: ChartInterval
-  dataPoints: UptimeDataPoint[]
-}
-
-// Storage Chart
-export interface StorageDataPoint {
-  timestamp: string
-  total_storage_tb: number
-  used_storage_tb: number
-  avg_usage_percent: number
-}
-
-export interface StorageChartResponse {
-  period: ChartPeriod
-  interval: ChartInterval
-  dataPoints: StorageDataPoint[]
-}
-
-// Performance Chart
-export interface PerformanceDataPoint {
-  timestamp: string
-  avg_cpu: number
-  avg_memory: number
-  avg_disk: number
-  node_count: number
-}
-
-export interface PerformanceChartResponse {
-  period: ChartPeriod
-  interval: ChartInterval
-  dataPoints: PerformanceDataPoint[]
-}
-
-// Geographic Distribution
-export interface GeoNode {
-  id: string
-  ipAddress: string | null
-  country: string | null
-  city: string | null
-  latitude: number | null
-  longitude: number | null
-  status: PNodeStatus
-}
-
-export interface CountryDistribution {
-  country: string
-  countryCode: string
-  count: number
-  percentage: number
-}
-
-export interface GeographicResponse {
-  distribution: CountryDistribution[]
-  nodes: GeoNode[]
-  totalNodes: number
-  countriesCount: number
-}
-
-// Health Distribution
-export interface HealthRange {
-  range: string
-  count: number
-}
-
-export interface HealthDistributionResponse {
-  gradeA: number
-  gradeB: number
-  gradeC: number
-  gradeD: number
-  gradeF: number
-  avgScore: number
-  ranges: HealthRange[]
-}
-
-// Anomalies
-export interface Anomaly {
-  id: string
-  type: AnomalyType
-  severity: AnomalySeverity
-  affectedNodes: string[]
-  affectedCount: number
-  description: string
-  metadata: Record<string, unknown>
-  detectedAt: string
-  resolvedAt: string | null
-  isActive: boolean
-}
-
-export interface AnomalyStats {
-  total: number
-  active: number
-  byType: Record<AnomalyType, number>
-  bySeverity: Record<AnomalySeverity, number>
-}
-
-export interface AnomaliesResponse {
-  anomalies: Anomaly[]
-  stats: AnomalyStats
-}
-
-// Connection Health
-export interface HostHealth {
-  host: string
-  port: number
-  state: CircuitState
-  consecutiveFailures: number
-  consecutiveSuccesses: number
-  lastSuccess: string | null
-  lastFailure: string | null
-  lastError: string | null
-  totalRequests: number
-  successfulRequests: number
-  avgResponseTimeMs: number
-  isHealthy: boolean
-}
-
-export interface PoolStats {
-  totalHosts: number
-  healthyHosts: number
-  unhealthyHosts: number
-  openCircuits: number
-  halfOpenCircuits: number
-  closedCircuits: number
-  avgSuccessRate: number
-  avgResponseTimeMs: number
-}
-
-export interface CircuitStats {
-  total: number
-  healthy: number
-  unhealthy: number
-  open: number
-  halfOpen: number
-  closed: number
-}
-
-export interface ConnectionHealthResponse {
-  pool: PoolStats
-  circuitBreakers: CircuitStats
-  hosts: HostHealth[]
-}
-
-// Network Overview
-export interface NetworkOverview {
-  nodes: {
-    online: number
-    offline: number
-    unknown: number
-    total: number
-  }
-  storage: {
-    totalGB: number
-    usedGB: number
-    usagePercent: number
-  }
-  health: {
-    avgScore: number
-    avgUptime: number
-  }
-  topCountries: Array<{ country: string; count: number }>
-  recentAnomalies: Anomaly[]
-  connectionHealth: {
-    pool: Pick<PoolStats, 'totalHosts' | 'healthyHosts' | 'avgSuccessRate'>
-    circuits: Pick<CircuitStats, 'open' | 'halfOpen' | 'closed'>
-  }
-  lastUpdated: string
-}
-
-// Analytics Query Params
-export interface ChartQueryParams {
-  period?: ChartPeriod
-  interval?: ChartInterval
-}
-
-export interface AnomaliesQueryParams {
-  limit?: number
-  active_only?: boolean
-}
-

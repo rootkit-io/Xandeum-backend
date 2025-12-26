@@ -7,10 +7,8 @@ import { Navigation } from '@/components/Navigation'
 import { LeaderboardPage } from '@/features/leaderboard'
 import { PNodesPage } from '@/features/pnodes'
 import { StatsPage } from '@/features/stats'
-import { AlertsPage } from '@/features/alerts'
-import { AnalyticsPage } from '@/features/analytics'
 
-type Page = 'leaderboard' | 'pnodes' | 'stats' | 'alerts' | 'analytics'
+type Page = 'leaderboard' | 'pnodes' | 'stats'
 
 function HomeContent() {
   const searchParams = useSearchParams()
@@ -35,10 +33,6 @@ function HomeContent() {
         return <PNodesPage />
       case 'stats':
         return <StatsPage />
-      case 'alerts':
-        return <AlertsPage />
-      case 'analytics':
-        return <AnalyticsPage />
       default:
         return <LeaderboardPage />
     }

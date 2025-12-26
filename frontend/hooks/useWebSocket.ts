@@ -1,21 +1,20 @@
 /**
- * WebSocket hook for real-time updates
+ * WebSocket hook for real-time updates - v2.0
  */
 
 import { useEffect, useRef, useState, useCallback } from 'react'
 import { getWebSocketClient, type WebSocketClient } from '@/lib/websocket'
 import { env } from '@/lib/env'
-import type { WebSocketMessageType, AlertTriggeredData } from '@/types/api'
+import type { SnapshotCompleteData } from '@/types/api'
 import { useQueryClient } from '@tanstack/react-query'
-import { alertsKeys } from './useAlerts'
 import { pnodesKeys } from './usePNodes'
 import { statsKeys } from './useStats'
 
 export interface UseWebSocketOptions {
   autoConnect?: boolean
-  onAlertTriggered?: (data: AlertTriggeredData) => void
+  onSnapshotComplete?: (data: SnapshotCompleteData) => void
   onConnected?: () => void
-  onError?: (error: any) => void
+  onError?: (error: unknown) => void
 }
 
 /**
@@ -24,7 +23,7 @@ export interface UseWebSocketOptions {
 export function useWebSocket(options: UseWebSocketOptions = {}) {
   const {
     autoConnect = true,
-    onAlertTriggered,
+    onSnapshotComplete,
     onConnected,
     onError,
   } = options
@@ -53,16 +52,14 @@ export function useWebSocket(options: UseWebSocketOptions = {}) {
       setClientCount(data.count || null)
     })
 
-    const unsubscribeAlertTriggered = client.on(
-      'alert_triggered',
-      (data: AlertTriggeredData) => {
+    const unsubscribeSnapshotComplete = client.on(
+      'snapshot_complete',
+      (data: SnapshotCompleteData) => {
         // Invalidate queries to refetch latest data
-        queryClient.invalidateQueries({ queryKey: alertsKeys.notifications() })
-        queryClient.invalidateQueries({ queryKey: alertsKeys.lists() })
-        queryClient.invalidateQueries({ queryKey: pnodesKeys.detail(data.pnodeId) })
-        queryClient.invalidateQueries({ queryKey: statsKeys.network() })
+        queryClient.invalidateQueries({ queryKey: pnodesKeys.all })
+        queryClient.invalidateQueries({ queryKey: statsKeys.all })
 
-        onAlertTriggered?.(data)
+        onSnapshotComplete?.(data)
       }
     )
 
@@ -79,10 +76,10 @@ export function useWebSocket(options: UseWebSocketOptions = {}) {
     return () => {
       unsubscribeConnected()
       unsubscribeClientCount()
-      unsubscribeAlertTriggered()
+      unsubscribeSnapshotComplete()
       unsubscribeError()
     }
-  }, [autoConnect, onAlertTriggered, onConnected, onError, queryClient])
+  }, [autoConnect, onSnapshotComplete, onConnected, onError, queryClient])
 
   // Update connection status
   useEffect(() => {
@@ -109,7 +106,7 @@ export function useWebSocket(options: UseWebSocketOptions = {}) {
     setIsConnected(false)
   }, [])
 
-  const send = useCallback((type: string, data?: any) => {
+  const send = useCallback((type: string, data?: unknown) => {
     wsClientRef.current?.send(type, data)
   }, [])
 
@@ -126,4 +123,3 @@ export function useWebSocket(options: UseWebSocketOptions = {}) {
     ping,
   }
 }
-
