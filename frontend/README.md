@@ -68,3 +68,4 @@ Types: `feat`, `fix`, `docs`, `style`, `refactor`, `perf`, `test`, `build`, `ci`
 
 This project **only** supports Bun. Using npm or yarn will result in an error.
 
+# Trigger rebuild
