@@ -5,7 +5,7 @@ import { PieChart, Pie, Cell, ResponsiveContainer, Legend, Tooltip } from 'recha
 import { GlassCard } from '@/features/leaderboard/components/GlassCard'
 
 interface StatusDistributionChartProps {
-  distribution: {
+  distribution?: {
     online: number
     offline: number
     unknown: number
@@ -17,7 +17,7 @@ export function StatusDistributionChart({
   distribution,
   isLoading,
 }: StatusDistributionChartProps) {
-  if (isLoading) {
+  if (isLoading || !distribution) {
     return (
       <GlassCard>
         <div className="flex items-center justify-center h-64">
