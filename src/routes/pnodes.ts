@@ -1,10 +1,14 @@
 import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { db } from '../db/index.js';
-import { pnodes, pnodeObservations } from '../db/schema.js';
+import { pnodes, pnodeObservations, nodeBadges } from '../db/schema.js';
 import { eq, desc, asc, like, sql, and, gte } from 'drizzle-orm';
 import { getCache, setCache, CACHE_KEYS, CACHE_TTL } from '../cache/redis.js';
 import { triggerSnapshot } from '../jobs/collector.js';
+import { calculateNodeRanking, getScoreBadgeColor, getRankBadgeColor } from '../services/nodeRanking.js';
+import { calculateHealthMetrics, getHealthColor, getHealthLabel } from '../services/healthScore.js';
+import { getNodeBadges, getBadgeDetails, BADGE_DEFINITIONS, type BadgeType } from '../services/badges.js';
+import { getGeographicDistribution } from '../services/geo.js';
 
 // Query schemas
 const listQuerySchema = z.object({
@@ -124,6 +128,14 @@ export async function pnodesRoutes(fastify: FastifyInstance) {
       uptime_formatted: formatUptime(node.uptimeSeconds),
       is_public: node.isPublic,
       rpc_port: node.rpcPort,
+      // Geo data
+      country: node.country,
+      city: node.city,
+      region: node.region,
+      latitude: node.latitude,
+      longitude: node.longitude,
+      country_flag: node.countryFlag,
+      // Observation tracking
       first_observed_at: node.firstObservedAt,
       last_observed_at: node.lastObservedAt,
       observation_count: node.observationCount,
@@ -214,6 +226,10 @@ export async function pnodesRoutes(fastify: FastifyInstance) {
         is_public: node.isPublic,
         observation_count: node.observationCount,
         last_observed_at: node.lastObservedAt,
+        // Geo data
+        country: node.country,
+        city: node.city,
+        country_flag: node.countryFlag,
       })),
     };
     
@@ -236,6 +252,10 @@ export async function pnodesRoutes(fastify: FastifyInstance) {
       return reply.status(404).send({ error: 'pNode not found' });
     }
     
+    // Get all nodes to compute badges
+    const allNodes = await db.select().from(pnodes);
+    const badges = getNodeBadges(node, allNodes);
+    
     return {
       pubkey: node.pubkey,
       address: node.address,
@@ -249,9 +269,19 @@ export async function pnodesRoutes(fastify: FastifyInstance) {
       uptime_formatted: formatUptime(node.uptimeSeconds),
       is_public: node.isPublic,
       rpc_port: node.rpcPort,
+      // Geo data
+      country: node.country,
+      city: node.city,
+      region: node.region,
+      latitude: node.latitude,
+      longitude: node.longitude,
+      country_flag: node.countryFlag,
+      // Observation tracking
       first_observed_at: node.firstObservedAt,
       last_observed_at: node.lastObservedAt,
       observation_count: node.observationCount,
+      // Badges
+      badges,
     };
   });
   
@@ -352,6 +382,213 @@ export async function pnodesRoutes(fastify: FastifyInstance) {
         count: Number(v.count),
         percentage: Math.round((Number(v.count) / total) * 1000) / 10,
       })),
+    };
+    
+    await setCache(cacheKey, result, CACHE_TTL.MEDIUM);
+    return result;
+  });
+  
+  /**
+   * GET /api/pnodes/health - Get network health metrics
+   */
+  fastify.get('/health', async (_request, _reply) => {
+    const cacheKey = `${CACHE_KEYS.NETWORK_STATS}:health`;
+    const cached = await getCache<unknown>(cacheKey);
+    if (cached) {
+      return cached;
+    }
+    
+    const allNodes = await db.select().from(pnodes);
+    const metrics = calculateHealthMetrics(allNodes);
+    
+    const result = {
+      ...metrics,
+      status_color: getHealthColor(metrics.overallScore),
+      status_label: getHealthLabel(metrics.overallScore),
+      timestamp: new Date().toISOString(),
+    };
+    
+    await setCache(cacheKey, result, CACHE_TTL.SHORT);
+    return result;
+  });
+  
+  /**
+   * GET /api/pnodes/ranked - Get pNodes with calculated scores and ranking
+   */
+  fastify.get('/ranked', async (request, _reply) => {
+    const query = rankingQuerySchema.parse(request.query);
+    
+    const cacheKey = `${CACHE_KEYS.PNODE_LIST}:ranked:${query.limit}`;
+    const cached = await getCache<unknown>(cacheKey);
+    if (cached) {
+      return cached;
+    }
+    
+    const allNodes = await db.select().from(pnodes);
+    const rankedNodes = calculateNodeRanking(allNodes);
+    
+    const result = {
+      count: rankedNodes.length,
+      ranking: rankedNodes.slice(0, query.limit).map(node => ({
+        rank: node.rank,
+        pubkey: node.pubkey,
+        address: node.address,
+        version: node.version,
+        score: node.score,
+        score_color: getScoreBadgeColor(node.score),
+        rank_color: getRankBadgeColor(node.rank),
+        // Score breakdown
+        version_score: node.versionScore,
+        geo_score: node.geoScore,
+        stability_score: node.stabilityScore,
+        storage_score: node.storageScore,
+        // Raw data
+        storage_committed_gb: Math.round((node.storageCommitted || 0) / 1e9),
+        uptime_days: Math.round((node.uptimeSeconds || 0) / 86400 * 10) / 10,
+        // Geo
+        country: node.country,
+        city: node.city,
+        country_flag: node.countryFlag,
+      })),
+      timestamp: new Date().toISOString(),
+    };
+    
+    await setCache(cacheKey, result, CACHE_TTL.SHORT);
+    return result;
+  });
+  
+  /**
+   * GET /api/pnodes/geographic - Get geographic distribution
+   */
+  fastify.get('/geographic', async (_request, _reply) => {
+    const cacheKey = `${CACHE_KEYS.NETWORK_STATS}:geographic`;
+    const cached = await getCache<unknown>(cacheKey);
+    if (cached) {
+      return cached;
+    }
+    
+    const allNodes = await db.select({
+      country: pnodes.country,
+      countryFlag: pnodes.countryFlag,
+      latitude: pnodes.latitude,
+      longitude: pnodes.longitude,
+    }).from(pnodes);
+    
+    const distribution = getGeographicDistribution(allNodes);
+    
+    // Get node locations for map
+    const locations = allNodes
+      .filter(n => n.latitude && n.longitude)
+      .map(n => ({
+        lat: n.latitude,
+        lng: n.longitude,
+        country: n.country,
+      }));
+    
+    const result = {
+      total_countries: Object.keys(distribution).length,
+      distribution: Object.entries(distribution)
+        .map(([country, data]) => ({
+          country,
+          count: data.count,
+          flag: data.flag,
+        }))
+        .sort((a, b) => b.count - a.count),
+      locations,
+      timestamp: new Date().toISOString(),
+    };
+    
+    await setCache(cacheKey, result, CACHE_TTL.MEDIUM);
+    return result;
+  });
+  
+  /**
+   * GET /api/pnodes/:pubkey/badges - Get badges for a specific pNode
+   */
+  fastify.get('/:pubkey/badges', async (request, reply) => {
+    const { pubkey } = request.params as { pubkey: string };
+    
+    const [node] = await db.select()
+      .from(pnodes)
+      .where(eq(pnodes.pubkey, pubkey))
+      .limit(1);
+    
+    if (!node) {
+      return reply.status(404).send({ error: 'pNode not found' });
+    }
+    
+    // Get all nodes for badge calculation
+    const allNodes = await db.select().from(pnodes);
+    const badges = getNodeBadges(node, allNodes);
+    
+    // Get persisted badges from DB
+    const dbBadges = await db.select()
+      .from(nodeBadges)
+      .where(and(
+        eq(nodeBadges.pnodeId, node.id),
+        eq(nodeBadges.isActive, true),
+      ))
+      .orderBy(desc(nodeBadges.earnedAt));
+    
+    return {
+      pubkey: node.pubkey,
+      current_badges: badges,
+      persisted_badges: dbBadges.map(b => ({
+        type: b.badgeType,
+        name: b.badgeName,
+        description: b.badgeDescription,
+        earned_at: b.earnedAt,
+      })),
+    };
+  });
+  
+  /**
+   * GET /api/pnodes/badges/all - Get all available badge types
+   */
+  fastify.get('/badges/all', async (_request, _reply) => {
+    const badgeTypes = Object.entries(BADGE_DEFINITIONS).map(([type, def]) => ({
+      type,
+      ...def,
+    }));
+    
+    return {
+      badge_types: badgeTypes,
+    };
+  });
+  
+  /**
+   * GET /api/pnodes/badges/leaders - Get nodes with most badges
+   */
+  fastify.get('/badges/leaders', async (_request, _reply) => {
+    const cacheKey = `${CACHE_KEYS.PNODE_LIST}:badge-leaders`;
+    const cached = await getCache<unknown>(cacheKey);
+    if (cached) {
+      return cached;
+    }
+    
+    const allNodes = await db.select().from(pnodes);
+    
+    // Calculate badges for each node
+    const nodesWithBadges = allNodes.map(node => ({
+      node,
+      badges: getNodeBadges(node, allNodes),
+    }))
+      .filter(n => n.badges.length > 0)
+      .sort((a, b) => b.badges.length - a.badges.length)
+      .slice(0, 20);
+    
+    const result = {
+      count: nodesWithBadges.length,
+      leaders: nodesWithBadges.map(({ node, badges }) => ({
+        pubkey: node.pubkey,
+        address: node.address,
+        version: node.version,
+        badge_count: badges.length,
+        badges: badges,
+        country: node.country,
+        country_flag: node.countryFlag,
+      })),
+      timestamp: new Date().toISOString(),
     };
     
     await setCache(cacheKey, result, CACHE_TTL.MEDIUM);

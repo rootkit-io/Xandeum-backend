@@ -20,6 +20,14 @@ export const pnodes = pgTable('pnodes', {
   isPublic: boolean('is_public'),
   rpcPort: integer('rpc_port'),
   
+  // Geolocation (from geoip-lite lookup on address IP)
+  country: text('country'), // Country code (e.g., "US", "DE")
+  city: text('city'),
+  region: text('region'),
+  latitude: real('latitude'),
+  longitude: real('longitude'),
+  countryFlag: text('country_flag'), // Emoji flag
+  
   // Observation tracking
   firstObservedAt: timestamp('first_observed_at', { withTimezone: true }).notNull().defaultNow(),
   lastObservedAt: timestamp('last_observed_at', { withTimezone: true }).notNull().defaultNow(),
@@ -32,6 +40,7 @@ export const pnodes = pgTable('pnodes', {
   index('pnodes_storage_committed_idx').on(table.storageCommitted),
   index('pnodes_last_observed_idx').on(table.lastObservedAt),
   index('pnodes_version_idx').on(table.version),
+  index('pnodes_country_idx').on(table.country),
 ]);
 
 /**
@@ -85,9 +94,52 @@ export const pnodeObservations = pgTable('pnode_observations', {
   index('observations_observed_at_idx').on(table.observedAt),
 ]);
 
+/**
+ * Node badges table - Achievement badges earned by nodes
+ */
+export const nodeBadges = pgTable('node_badges', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  pnodeId: uuid('pnode_id').notNull().references(() => pnodes.id, { onDelete: 'cascade' }),
+  
+  badgeType: text('badge_type').notNull(), // stable_champion, latest_version, geographic_pioneer, uptime_hero, storage_leader
+  badgeName: text('badge_name').notNull(),
+  badgeDescription: text('badge_description'),
+  
+  earnedAt: timestamp('earned_at', { withTimezone: true }).notNull().defaultNow(),
+  isActive: boolean('is_active').notNull().default(true),
+  
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  index('node_badges_pnode_idx').on(table.pnodeId),
+  index('node_badges_type_idx').on(table.badgeType),
+  index('node_badges_active_idx').on(table.isActive),
+]);
+
+/**
+ * Ranking snapshots table - Historical daily rankings for trend analysis
+ */
+export const rankingSnapshots = pgTable('ranking_snapshots', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  pnodeId: uuid('pnode_id').notNull().references(() => pnodes.id, { onDelete: 'cascade' }),
+  
+  rank: integer('rank').notNull(),
+  score: integer('score').notNull(),
+  
+  // Snapshot date (one per day per node)
+  snapshotDate: timestamp('snapshot_date', { withTimezone: true }).notNull().defaultNow(),
+  
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  index('ranking_snapshots_pnode_idx').on(table.pnodeId),
+  index('ranking_snapshots_date_idx').on(table.snapshotDate),
+  index('ranking_snapshots_rank_idx').on(table.rank),
+]);
+
 // Relations
 export const pnodesRelations = relations(pnodes, ({ many }) => ({
   observations: many(pnodeObservations),
+  badges: many(nodeBadges),
+  rankingSnapshots: many(rankingSnapshots),
 }));
 
 export const snapshotsRelations = relations(snapshots, ({ many }) => ({
@@ -105,6 +157,20 @@ export const pnodeObservationsRelations = relations(pnodeObservations, ({ one })
   }),
 }));
 
+export const nodeBadgesRelations = relations(nodeBadges, ({ one }) => ({
+  pnode: one(pnodes, {
+    fields: [nodeBadges.pnodeId],
+    references: [pnodes.id],
+  }),
+}));
+
+export const rankingSnapshotsRelations = relations(rankingSnapshots, ({ one }) => ({
+  pnode: one(pnodes, {
+    fields: [rankingSnapshots.pnodeId],
+    references: [pnodes.id],
+  }),
+}));
+
 // Type exports
 export type PNode = typeof pnodes.$inferSelect;
 export type NewPNode = typeof pnodes.$inferInsert;
@@ -112,3 +178,7 @@ export type Snapshot = typeof snapshots.$inferSelect;
 export type NewSnapshot = typeof snapshots.$inferInsert;
 export type PNodeObservation = typeof pnodeObservations.$inferSelect;
 export type NewPNodeObservation = typeof pnodeObservations.$inferInsert;
+export type NodeBadge = typeof nodeBadges.$inferSelect;
+export type NewNodeBadge = typeof nodeBadges.$inferInsert;
+export type RankingSnapshot = typeof rankingSnapshots.$inferSelect;
+export type NewRankingSnapshot = typeof rankingSnapshots.$inferInsert;

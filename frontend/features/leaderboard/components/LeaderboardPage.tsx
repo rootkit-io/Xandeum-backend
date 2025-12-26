@@ -1,27 +1,73 @@
 'use client'
 
-import { useState } from 'react'
+import { useState, useMemo } from 'react'
 import { motion } from 'framer-motion'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import * as leaderboardApi from '../apis'
 import { GlassCard } from './GlassCard'
-import { FaDatabase, FaServer, FaMedal, FaGlobe, FaLock } from 'react-icons/fa'
-import type { PNode } from '@/types/api'
+import { FaDatabase, FaServer, FaMedal, FaGlobe, FaLock, FaHeart } from 'react-icons/fa'
+import { RefreshTimer } from '@/components/RefreshTimer'
+import { ExportButton } from '@/components/ExportButton'
+import { BadgeDisplay } from '@/components/BadgeDisplay'
+import { HealthBadge } from '@/components/HealthScore'
+import { calculateHealthMetrics } from '@/lib/healthScore'
+import { getNodeBadges } from '@/lib/badges'
+import type { RawPNode } from '@/lib/prpc'
 
 export function LeaderboardPage() {
   const [sortBy, setSortBy] = useState<'storage_committed' | 'uptime' | 'observation_count'>('storage_committed')
+  const queryClient = useQueryClient()
   
-  const { data: rankingData, isLoading: rankingLoading } = useQuery({
+  const { data: rankingData, isLoading: rankingLoading, refetch: refetchRanking } = useQuery({
     queryKey: ['ranking', sortBy],
     queryFn: () => leaderboardApi.getRanking({ sort: sortBy, limit: 50 }),
     staleTime: 60000,
   })
 
-  const { data: statsData } = useQuery({
+  const { data: statsData, refetch: refetchStats } = useQuery({
     queryKey: ['leaderboard-stats'],
     queryFn: () => leaderboardApi.getNetworkStats(),
     staleTime: 30000,
   })
+
+  // Calculate health metrics from stats
+  const healthScore = useMemo(() => {
+    if (!statsData) return null
+    // Create minimal nodes array for health calculation
+    const nodes: RawPNode[] = Array(statsData.total_pnodes || 0).fill(null).map(() => ({
+      pubkey: '',
+      address: '',
+      version: '0.8.0',
+      storage_committed: 0,
+      storage_used: 0,
+      storage_usage_percent: 0,
+      uptime: 0,
+      last_seen_timestamp: 0,
+      is_public: true,
+      rpc_port: 6000,
+    }))
+    return calculateHealthMetrics(nodes)
+  }, [statsData])
+
+  // Get raw nodes for export
+  const exportNodes = useMemo(() => {
+    return rankingData?.ranking?.map(node => ({
+      pubkey: node.pubkey,
+      address: node.address || '',
+      version: node.version || '',
+      storage_committed: node.storage_committed || 0,
+      storage_used: 0,
+      storage_usage_percent: 0,
+      uptime: (node.uptime_days || 0) * 86400,
+      last_seen_timestamp: Date.now() / 1000,
+      is_public: node.is_public || false,
+      rpc_port: 6000,
+    } as RawPNode)) || []
+  }, [rankingData])
+
+  const handleRefresh = async () => {
+    await Promise.all([refetchRanking(), refetchStats()])
+  }
 
   const formatStorage = (bytes: number | null) => {
     if (!bytes) return '0 GB'
@@ -53,14 +99,26 @@ export function LeaderboardPage() {
         transition={{ duration: 0.4, ease: [0.4, 0, 0.2, 1] }}
         className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4"
       >
-        <div>
-          <h1 className="text-2xl md:text-3xl font-semibold text-white flex items-center gap-2">
-            <FaMedal className="text-yellow-400" />
-            Storage Ranking
-          </h1>
-          <p className="text-white/50 text-sm mt-1">
-            pNodes ranked by storage committed to the network
-          </p>
+        <div className="flex items-center gap-4">
+          <div>
+            <h1 className="text-2xl md:text-3xl font-semibold text-white flex items-center gap-2">
+              <FaMedal className="text-yellow-400" />
+              Storage Ranking
+            </h1>
+            <p className="text-white/50 text-sm mt-1">
+              pNodes ranked by storage committed to the network
+            </p>
+          </div>
+          {healthScore && (
+            <HealthBadge score={healthScore.overallScore} size="lg" />
+          )}
+        </div>
+        <div className="flex items-center gap-3">
+          <RefreshTimer
+            intervalMs={60000}
+            onRefresh={handleRefresh}
+          />
+          <ExportButton nodes={exportNodes} />
         </div>
       </motion.div>
 
@@ -184,6 +242,7 @@ export function LeaderboardPage() {
                   <th className="pb-3 pr-4">Storage</th>
                   <th className="pb-3 pr-4">Uptime</th>
                   <th className="pb-3 pr-4">Version</th>
+                  <th className="pb-3 pr-4">Badges</th>
                   <th className="pb-3">Public</th>
                 </tr>
               </thead>
@@ -216,6 +275,27 @@ export function LeaderboardPage() {
                     </td>
                     <td className="py-3 pr-4 text-white/70 font-mono text-sm">
                       {node.version || '—'}
+                    </td>
+                    <td className="py-3 pr-4">
+                      <BadgeDisplay
+                        badges={getNodeBadges(
+                          {
+                            pubkey: node.pubkey,
+                            address: node.address || '',
+                            version: node.version || '',
+                            storage_committed: node.storage_committed || 0,
+                            storage_used: 0,
+                            storage_usage_percent: 0,
+                            uptime: (node.uptime_days || 0) * 86400,
+                            last_seen_timestamp: Date.now() / 1000,
+                            is_public: node.is_public || false,
+                            rpc_port: 6000,
+                          },
+                          exportNodes
+                        )}
+                        size="sm"
+                        maxDisplay={3}
+                      />
                     </td>
                     <td className="py-3">
                       {node.is_public ? (

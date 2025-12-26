@@ -5,6 +5,7 @@ import { pnodes, snapshots, pnodeObservations } from '../db/schema.js';
 import { eq, sql, lt } from 'drizzle-orm';
 import { deleteCache, CACHE_KEYS } from '../cache/redis.js';
 import { broadcastToAll } from '../websocket/handler.js';
+import { lookupGeo, extractIP } from '../services/geo.js';
 
 // Store scheduled tasks for cleanup
 const scheduledTasks: cron.ScheduledTask[] = [];
@@ -162,6 +163,10 @@ async function takeSnapshot() {
       
       let pnodeId: string;
       
+      // Lookup geolocation from IP address
+      const ip = extractIP(pod.address);
+      const geo = lookupGeo(ip);
+      
       const existingNode = existing[0];
       if (!existingNode) {
         // New pNode
@@ -177,6 +182,13 @@ async function takeSnapshot() {
           isPublic: pod.is_public,
           rpcPort: pod.rpc_port,
           observationCount: 1,
+          // Geo data
+          country: geo?.countryCode ?? null,
+          city: geo?.city ?? null,
+          region: geo?.region ?? null,
+          latitude: geo?.latitude ?? null,
+          longitude: geo?.longitude ?? null,
+          countryFlag: geo?.flag ?? null,
         }).returning();
         const inserted = insertResult[0];
         if (!inserted) continue;
@@ -199,6 +211,13 @@ async function takeSnapshot() {
             lastObservedAt: new Date(),
             observationCount: sql`${pnodes.observationCount} + 1`,
             updatedAt: new Date(),
+            // Update geo data if changed
+            country: geo?.countryCode ?? existingNode.country,
+            city: geo?.city ?? existingNode.city,
+            region: geo?.region ?? existingNode.region,
+            latitude: geo?.latitude ?? existingNode.latitude,
+            longitude: geo?.longitude ?? existingNode.longitude,
+            countryFlag: geo?.flag ?? existingNode.countryFlag,
           })
           .where(eq(pnodes.id, pnodeId));
         updatedNodes++;
