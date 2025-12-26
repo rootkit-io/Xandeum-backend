@@ -116,5 +116,6 @@ export async function GET() {
   }
 }
 
-// Enable edge runtime for faster response
-export const runtime = 'edge'
+// Use Node.js runtime (edge blocks port 6000)
+export const runtime = 'nodejs'
+export const dynamic = 'force-dynamic'
