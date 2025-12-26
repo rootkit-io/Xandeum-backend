@@ -1,4 +1,5 @@
 import cron from 'node-cron';
+import fetch from 'node-fetch';
 import { config } from '../config/index.js';
 import { db } from '../db/index.js';
 import { pnodes, snapshots, pnodeObservations } from '../db/schema.js';
@@ -45,16 +46,15 @@ interface PRPCResponse {
 
 /**
  * Fetch pods from a single seed node via pRPC
+ * Uses node-fetch to bypass Node.js built-in fetch port restrictions
  */
 async function fetchPodsFromSeed(seedIp: string): Promise<PodFromPRPC[]> {
   const url = `http://${seedIp}:${config.prpcPort}/rpc`;
   
-  // eslint-disable-next-line no-undef
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), config.prpcTimeout);
   
   try {
-    // eslint-disable-next-line no-undef
     const response = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
