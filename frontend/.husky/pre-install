@@ -1,0 +1,9 @@
+#!/usr/bin/env sh
+# Check if bun is being used
+if [ -z "$BUN_INSTALL" ] && [ "$npm_config_user_agent" != *"bun"* ]; then
+  echo "❌ Error: This project requires Bun as the package manager."
+  echo "Please install Bun: https://bun.sh"
+  echo "Then use: bun install"
+  exit 1
+fi
+
