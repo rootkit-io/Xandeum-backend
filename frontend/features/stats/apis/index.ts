@@ -1,6 +1,5 @@
 /**
- * Statistics API functions - v2.0 Client-Side
- * Uses client-side pRPC instead of backend
+ * Statistics API functions - v2.0 Backend API
  */
 
 export {
@@ -10,7 +9,7 @@ export {
   getStorageTrend,
   getVersionTrend,
   getNewNodes,
-  clearStatsCache,
+  type NetworkStats,
   type SnapshotsResponse,
   type NetworkSizeResponse,
   type StorageTrendResponse,
@@ -18,4 +17,7 @@ export {
   type NewNodesResponse,
 } from '@/lib/api/stats'
 
-export type { ComputedNetworkStats } from '@/lib/prpc'
+// No-op cache clear for backend mode
+export function clearStatsCache() {
+  // No client-side cache when using backend API
+}

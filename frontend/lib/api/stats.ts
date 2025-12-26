@@ -1,44 +1,37 @@
 /**
- * Stats API - v2.0 Client-Side
- * Computes stats from raw pRPC data
+ * Statistics API - v2.0 Backend API
+ * Fetches from the backend API (Vultr VPS)
  */
 
-import {
-  fetchPods,
-  computeNetworkStats,
-  type ComputedNetworkStats,
-} from '../prpc'
+import { get } from './client'
 
-// Cache
-let cachedStats: ComputedNetworkStats | null = null
-let cacheTime: number = 0
-const CACHE_TTL = 30000 // 30 seconds
-
-/**
- * Get current network stats (computed client-side)
- */
-export async function getNetworkStats(): Promise<ComputedNetworkStats> {
-  const now = Date.now()
-  if (cachedStats && now - cacheTime < CACHE_TTL) {
-    return cachedStats
+export interface NetworkStats {
+  total_pnodes: number
+  public_pnodes: number
+  private_pnodes: number
+  storage: {
+    total_committed: number
+    total_committed_formatted: string
+    total_used: number
+    total_used_formatted: string
   }
-
-  const { pods, sourceNode } = await fetchPods()
-  cachedStats = computeNetworkStats(pods, sourceNode)
-  cacheTime = now
-  return cachedStats
+  average_uptime_seconds: number
+  average_uptime_days: number
+  last_snapshot: {
+    id: string
+    taken_at: string
+    source_node: string
+    pnodes_observed: number
+  } | null
+  timestamp: string
 }
 
 /**
- * Clear the stats cache
+ * Get current network statistics
  */
-export function clearStatsCache() {
-  cachedStats = null
-  cacheTime = 0
+export async function getNetworkStats(): Promise<NetworkStats> {
+  return get<NetworkStats>('/stats')
 }
-
-// Note: Historical data functions are not available in client-side mode
-// These return empty/placeholder data
 
 export interface SnapshotsResponse {
   period: string
@@ -49,39 +42,32 @@ export interface SnapshotsResponse {
     source_node: string
     pnodes_observed: number
     storage_committed_gb: number
+    storage_used_gb: number
+    version_distribution: Record<string, number>
   }>
-  note: string
 }
 
-export async function getSnapshots(): Promise<SnapshotsResponse> {
-  return {
-    period: 'N/A',
-    count: 0,
-    snapshots: [],
-    note: 'Historical snapshots not available in client-side mode',
-  }
+/**
+ * Get snapshot history
+ */
+export async function getSnapshots(period = '7d'): Promise<SnapshotsResponse> {
+  return get<SnapshotsResponse>('/stats/snapshots', { period })
 }
 
 export interface NetworkSizeResponse {
   period: string
   data_points: number
-  data: Array<{ timestamp: string; pnode_count: number }>
-  note: string
+  data: Array<{
+    timestamp: string
+    pnode_count: number
+  }>
 }
 
-export async function getNetworkSize(): Promise<NetworkSizeResponse> {
-  const stats = await getNetworkStats()
-  return {
-    period: 'current',
-    data_points: 1,
-    data: [
-      {
-        timestamp: stats.fetched_at,
-        pnode_count: stats.total_pnodes,
-      },
-    ],
-    note: 'Historical data not available in client-side mode',
-  }
+/**
+ * Get network size over time
+ */
+export async function getNetworkSize(period = '7d'): Promise<NetworkSizeResponse> {
+  return get<NetworkSizeResponse>('/stats/network-size', { period })
 }
 
 export interface StorageTrendResponse {
@@ -92,23 +78,13 @@ export interface StorageTrendResponse {
     storage_committed_gb: number
     storage_used_gb: number
   }>
-  note: string
 }
 
-export async function getStorageTrend(): Promise<StorageTrendResponse> {
-  const stats = await getNetworkStats()
-  return {
-    period: 'current',
-    data_points: 1,
-    data: [
-      {
-        timestamp: stats.fetched_at,
-        storage_committed_gb: stats.total_storage_committed / 1e9,
-        storage_used_gb: stats.total_storage_used / 1e9,
-      },
-    ],
-    note: 'Historical data not available in client-side mode',
-  }
+/**
+ * Get storage trend over time
+ */
+export async function getStorageTrend(period = '7d'): Promise<StorageTrendResponse> {
+  return get<StorageTrendResponse>('/stats/storage-trend', { period })
 }
 
 export interface VersionTrendResponse {
@@ -119,44 +95,33 @@ export interface VersionTrendResponse {
     total_pnodes: number
     versions: Record<string, number>
   }>
-  note: string
 }
 
-export async function getVersionTrend(): Promise<VersionTrendResponse> {
-  const stats = await getNetworkStats()
-  return {
-    period: 'current',
-    data_points: 1,
-    data: [
-      {
-        timestamp: stats.fetched_at,
-        total_pnodes: stats.total_pnodes,
-        versions: stats.versions,
-      },
-    ],
-    note: 'Historical data not available in client-side mode',
-  }
+/**
+ * Get version distribution over time
+ */
+export async function getVersionTrend(period = '7d'): Promise<VersionTrendResponse> {
+  return get<VersionTrendResponse>('/stats/version-trend', { period })
 }
 
 export interface NewNodesResponse {
   period: string
   total_new: number
-  by_day: Array<{ date: string; count: number }>
+  by_day: Array<{
+    date: string
+    count: number
+  }>
   recent: Array<{
     pubkey: string
     first_observed_at: string
     storage_committed_gb: number
-    version: string | null
+    version: string
   }>
-  note: string
 }
 
-export async function getNewNodes(): Promise<NewNodesResponse> {
-  return {
-    period: 'N/A',
-    total_new: 0,
-    by_day: [],
-    recent: [],
-    note: 'New node detection not available in client-side mode',
-  }
+/**
+ * Get new nodes over time
+ */
+export async function getNewNodes(period = '7d'): Promise<NewNodesResponse> {
+  return get<NewNodesResponse>('/stats/new-nodes', { period })
 }
