@@ -1,5 +1,5 @@
 import cron from 'node-cron';
-import fetch from 'node-fetch';
+import axios from 'axios';
 import { config } from '../config/index.js';
 import { db } from '../db/index.js';
 import { pnodes, snapshots, pnodeObservations } from '../db/schema.js';
@@ -46,41 +46,32 @@ interface PRPCResponse {
 
 /**
  * Fetch pods from a single seed node via pRPC
- * Uses node-fetch to bypass Node.js built-in fetch port restrictions
+ * Uses axios to bypass Node.js built-in fetch port restrictions
  */
 async function fetchPodsFromSeed(seedIp: string): Promise<PodFromPRPC[]> {
   const url = `http://${seedIp}:${config.prpcPort}/rpc`;
   
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), config.prpcTimeout);
-  
-  try {
-    const response = await fetch(url, {
-      method: 'POST',
+  const response = await axios.post<PRPCResponse>(
+    url,
+    {
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'get-pods-with-stats',
+      params: [],
+    },
+    {
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        jsonrpc: '2.0',
-        id: 1,
-        method: 'get-pods-with-stats',
-        params: [],
-      }),
-      signal: controller.signal,
-    });
-    
-    if (!response.ok) {
-      throw new Error(`HTTP ${response.status}`);
+      timeout: config.prpcTimeout,
     }
-    
-    const data = await response.json() as PRPCResponse;
-    
-    if (data.error) {
-      throw new Error(data.error.message);
-    }
-    
-    return data.result?.pods ?? [];
-  } finally {
-    clearTimeout(timeout);
+  );
+  
+  const data = response.data;
+  
+  if (data.error) {
+    throw new Error(data.error.message);
   }
+  
+  return data.result?.pods ?? [];
 }
 
 /**
